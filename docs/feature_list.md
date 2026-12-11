@@ -69,11 +69,13 @@ The pipeline executes a rigorous set of genomic and statistical filters.
 ---
 
 ## 6. 🧮 Association Testing (The Models)
-The pipeline runs the dataset through up to 8 distinct mathematical models in a single pass.
+The pipeline runs the dataset through up to 9 distinct mathematical models (5 native Python models + 4 integrated R multi-locus models):
 
-*   **LMM (EMMAX / P3D-style)**: Linear Mixed Model incorporating PCs (plus optional covariates) as fixed effects and a VanRaden Genomic Relationship Matrix ($K$) as a random effect, estimating $\delta = \sigma_e^2/\sigma_g^2$ once on the null model via bounded 1-D REML before scanning.
-*   **LOCO-LMM**: Leave-One-Chromosome-Out P3D LMM. Rebuilds $K$ and re-estimates $\delta$ per chromosome using all SNPs *outside* the tested chromosome to prevent proximal contamination.
-*   **Stepwise MLM**: Conditioned multi-locus scan adding LD-filtered cofactors via shared FWL OLS.
+1.  **Naive GLM**: Vectorized Frisch-Waugh-Lovell (FWL) Ordinary Least Squares (or logistic regression for binary traits).
+2.  **PCA-GLM**: Vectorized FWL regression incorporating Principal Components (plus optional covariates) to correct broad population stratification.
+3.  **LMM (EMMAX / P3D-style)**: Linear Mixed Model incorporating PCs (plus optional covariates) as fixed effects and a VanRaden Genomic Relationship Matrix ($K$) as a random effect, estimating $\delta = \sigma_e^2/\sigma_g^2$ once on the null model via bounded 1-D REML before scanning.
+4.  **LOCO-LMM**: Leave-One-Chromosome-Out P3D LMM. Rebuilds $K$ and re-estimates $\delta$ per chromosome using all SNPs *outside* the tested chromosome to prevent proximal contamination.
+5.  **Stepwise MLM**: Conditioned multi-locus scan adding LD-filtered cofactors via shared FWL OLS.
 
 ### Multi-Locus R Bridges (Post-QC Export + PCs/Map)
 *The pipeline exports the post-QC matrix (`postqc.bed/.bim/.fam`), genomic coordinates (`postqc_map.tsv`), phenotypes, and covariates/PCs (`postqc_covar.txt`) to disk and calls official R implementations:*

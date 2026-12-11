@@ -6,6 +6,7 @@ Uses canonical gwas_models / r_blink_wrapper and GNU /usr/bin/time -v.
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import shutil
@@ -65,13 +66,53 @@ def parity_metrics(ref_p, test_p, snp_ids_ref=None, snp_ids_test=None, top_n=100
     return out
 
 
-def run_parity(run_dir_str, do_plink=True, do_gemma=True):
+def _run_gemma_lmm(gemma_bin, bfile, pheno, kin, covar, out_prefix, out_dir, workers=1):
+    """Run GEMMA -lmm 1 (optionally sharded by SNP list across workers with identical output)."""
+    if workers <= 1:
+        subprocess.run([
+            gemma_bin, "-bfile", bfile, "-p", pheno, "-k", kin,
+            "-c", covar, "-lmm", "1", "-o", out_prefix,
+        ], cwd=out_dir, check=True)
+        return pd.read_csv(out_dir / "output" / f"{out_prefix}.assoc.txt", sep="\t")
+
+    bim_df = pd.read_csv(f"{bfile}.bim", sep="\t", header=None, usecols=[1], names=["rs"])
+    snps = bim_df["rs"].astype(str).tolist()
+    n_workers = max(1, min(int(workers), len(snps)))
+    chunks = [arr.tolist() for arr in np.array_split(np.arange(len(snps)), n_workers) if len(arr)]
+    chunk_dir = out_dir / f"_chunks_{out_prefix}"
+    chunk_dir.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")
+
+    def _run_one(idx_and_indices):
+        idx, indices = idx_and_indices
+        snp_file = chunk_dir / f"snps_{idx}.txt"
+        snp_file.write_text("\n".join(snps[i] for i in indices) + "\n", encoding="utf-8")
+        tag = f"{out_prefix}_c{idx}"
+        subprocess.run([
+            gemma_bin, "-bfile", bfile, "-snps", str(snp_file), "-p", pheno,
+            "-k", kin, "-c", covar, "-lmm", "1", "-outdir", str(chunk_dir), "-o", tag,
+        ], check=True, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return pd.read_csv(chunk_dir / f"{tag}.assoc.txt", sep="\t")
+
+    with ThreadPoolExecutor(max_workers=len(chunks)) as ex:
+        parts = list(ex.map(_run_one, enumerate(chunks)))
+    combined = pd.concat(parts, ignore_index=True)
+    (out_dir / "output").mkdir(parents=True, exist_ok=True)
+    combined.to_csv(out_dir / "output" / f"{out_prefix}.assoc.txt", sep="\t", index=False)
+    shutil.rmtree(chunk_dir, ignore_errors=True)
+    return combined
+
+
+def run_parity(run_dir_str, do_plink=True, do_gemma=True, gemma_workers=1):
     run_dir = Path(run_dir_str).resolve()
     manifest_path = run_dir / "postqc_manifest.json"
     if not manifest_path.exists():
         raise FileNotFoundError(f"postqc_manifest.json not found in {run_dir}")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    files = manifest["files"]
+    files = {
+        k: (v if os.path.isabs(v) else str((REPO_ROOT / v).resolve()))
+        for k, v in manifest["files"].items()
+    }
 
     res_csvs = sorted(run_dir.glob("*_gwas_results.csv"))
     if not res_csvs:
@@ -128,12 +169,10 @@ def run_parity(run_dir_str, do_plink=True, do_gemma=True):
             raise RuntimeError("p_value_lmm not present in pipeline results CSV")
 
         # 1) Matched GRM + matched PCs (-c)
-        subprocess.run([
-            gemma_bin, "-bfile", files["plink_prefix"],
-            "-p", files["gemma_pheno"], "-k", files["grm"],
-            "-c", files["gemma_covar"], "-lmm", "1", "-o", "gemma_matched",
-        ], cwd=out_dir, check=True)
-        gm_m_df = pd.read_csv(out_dir / "output" / "gemma_matched.assoc.txt", sep="\t")
+        gm_m_df = _run_gemma_lmm(
+            gemma_bin, files["plink_prefix"], files["gemma_pheno"],
+            files["grm"], files["gemma_covar"], "gemma_matched", out_dir, workers=gemma_workers,
+        )
         mg_m = res_df.merge(gm_m_df, left_on="SNP_ID", right_on="rs")
         report["results"]["gemma_matched_K_and_PCs"] = parity_metrics(
             mg_m["p_wald"].values, mg_m["p_value_lmm"].values, mg_m["SNP_ID"].values, mg_m["SNP_ID"].values
@@ -144,13 +183,11 @@ def run_parity(run_dir_str, do_plink=True, do_gemma=True):
             gemma_bin, "-bfile", files["plink_prefix"],
             "-p", files["gemma_pheno"], "-gk", "1", "-o", "gemma_ibs_kin",
         ], cwd=out_dir, check=True)
-        subprocess.run([
-            gemma_bin, "-bfile", files["plink_prefix"],
-            "-p", files["gemma_pheno"],
-            "-k", str(out_dir / "output" / "gemma_ibs_kin.cXX.txt"),
-            "-c", files["gemma_covar"], "-lmm", "1", "-o", "gemma_unmatched_ibs",
-        ], cwd=out_dir, check=True)
-        gm_u_df = pd.read_csv(out_dir / "output" / "gemma_unmatched_ibs.assoc.txt", sep="\t")
+        gm_u_df = _run_gemma_lmm(
+            gemma_bin, files["plink_prefix"], files["gemma_pheno"],
+            str(out_dir / "output" / "gemma_ibs_kin.cXX.txt"), files["gemma_covar"],
+            "gemma_unmatched_ibs", out_dir, workers=gemma_workers,
+        )
         mg_u = res_df.merge(gm_u_df, left_on="SNP_ID", right_on="rs")
         report["results"]["gemma_unmatched_IBS"] = parity_metrics(
             mg_u["p_wald"].values, mg_u["p_value_lmm"].values, mg_u["SNP_ID"].values, mg_u["SNP_ID"].values
@@ -270,6 +307,7 @@ def main():
     p.add_argument("--run-dir", help="Path to frozen CustomGWAS run directory with postqc_manifest.json")
     p.add_argument("--no-plink", action="store_true")
     p.add_argument("--no-gemma", action="store_true")
+    p.add_argument("--gemma-workers", type=int, default=1)
     p.add_argument("--n-samples", type=int, default=10000)
     p.add_argument("--n-snps", type=int, default=1000000)
     p.add_argument("--threads", type=int, default=16)
@@ -279,7 +317,7 @@ def main():
     if args.mode == "parity":
         if not args.run_dir:
             p.error("--run-dir is required for --mode parity")
-        run_parity(args.run_dir, do_plink=not args.no_plink, do_gemma=not args.no_gemma)
+        run_parity(args.run_dir, do_plink=not args.no_plink, do_gemma=not args.no_gemma, gemma_workers=args.gemma_workers)
     else:
         run_scale_sim(
             n_samples=args.n_samples, n_snps=args.n_snps, threads=args.threads, svpal=args.svpal

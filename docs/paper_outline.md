@@ -43,16 +43,16 @@
 ### 4. Case Study & Benchmarking (Crucial for Acceptance)
 
 *   **Benchmarking (Phase 1 & 2): CustomGWAS vs C++ Natives**
-    *   *Phase 1 (Naive GLM vs PLINK)*: PLINK 1.9 dominates pure Python implementations in raw speed (e.g. 122 MB / 8.4s vs CustomGWAS 9.8 GB / 31.6s for 2M SNPs). 
-    *   *Phase 2 (Mixed Models vs GEMMA)*: CustomGWAS LMM was benchmarked against the native C++ GEMMA executable. CustomGWAS scales much better in complex linear algebra relative to its GLM performance—only taking ~166s compared to GEMMA's ~75s on 500k SNPs. 
-    *   *The Pitch*: State clearly that *compute time is cheap, but researcher time is expensive*. CustomGWAS sacrifices raw computational efficiency to provide a unified, transparent, and reproducible ecosystem, while using `LOW_RAM_MODE` and chunk-based processing to mitigate memory limits.
-    *   *Methodological Note for Multi-Locus Models*: For multi‑locus models (FarmCPU, BLINK, mrMLM), CustomGWAS does not re‑implement the algorithms. It exports QC’d matrices to disk and calls the original R packages via `Rscript`. Because no new numerical code is introduced, the GWAS results for these models are mathematically identical (up to rounding) to running the R packages directly.
+    *   *Phase 1 (Naive GLM vs PLINK v1.9)*: With vectorized Frisch-Waugh-Lovell (FWL) BLAS, CustomGWAS runs BAAP 2M SNPs faster (`11.15 s` vs. `15.80 s` single-threaded PLINK 1.9) at a steep memory trade-off (`13.48 GB` vs. `129.78 MB` Max RSS).
+    *   *Phase 2 (P3D Mixed Model vs GEMMA 0.98.5)*: CustomGWAS single-$\delta$ P3D LMM runs `3.64×` faster than per-SNP REML GEMMA on 500k SNPs (`20.12 s` vs. `73.28 s`), using `4.66 GB` vs. `383.82 MB` Max RSS, and matches exact GLS at the null covariance to `max |Δ(-log10 P)| <= 3.23e-9`.
+    *   *The Pitch*: Explicitly quantify the speed-vs-RAM trade-off alongside end-to-end orchestration, exact parity checks, and `Fast3VmrMLM` scaling to $10{,}000 \times 1\text{M}$ (`943.85 s`, `17.02 GB`).
+    *   *Methodological Note for Multi-Locus Models*: For multi-locus models (`FarmCPUpp`, `BLINK`, `mrMLM`, `Fast3VmrMLM`), CustomGWAS exports post-QC PLINK binaries, real coordinates, and aligned PCs/covariates and executes the official R packages.
 
 *   **Pipeline Validation on Public GWAS Resources (Replication)**
-    *   To verify numerical correctness and reproducibility, the pipeline was benchmarked on two widely used public panels:
-    *   **Arabidopsis thaliana (AtPolyDB)**: Re-analyzing the classic Atwell et al. study for the FT10 (flowering-time) phenotype (194 accessions, ~204k SNPs). CustomGWAS LMM implementations successfully corrected severe GLM inflation ($\lambda_{GC}$ from 3.0 to ~1.0) and accurately recovered the known *SVP* (AT2G22540) and *CPL3* (AT4G01060) loci on chromosomes 2 and 4.
-    *   **Rice (Bengal and Assam Aus Panel - BAAP)**: Analysing grain-mass (Mn1_AWD_Grain) in 247 *Oryza sativa* accessions (~2M SNPs), replicating Norton et al. CustomGWAS EMMAX models achieved excellent calibration ($\lambda_{GC} \approx 0.94$) and successfully co-localized major QTLs on chromosomes 4, 8, and 10 exactly within the published windows. 
-    *   *Conclusion*: Concordance across two species with contrasting population structure proves the mathematical correctness and practical reliability of the pipeline.
+    *   To verify numerical correctness and multi-species reproducibility, the pipeline was validated across three real datasets and one synthetic 10M-cell cohort:
+    *   **Arabidopsis thaliana (AtPolyDB `FT10`)**: 194 accessions, 203,813 post-QC SNPs, 42 Horn-PA PCs (`λ_GC`: Naive `3.488` → PCA `1.088` → LMM `0.952` → LOCO-LMM `0.977`). Highlights `Chr4_486261` inside `AT4G01130` (`0 bp`) proximal to `CPL3` (`~25 kb`) and `FRI` (`~215 kb`), plus Box–Cox sensitivity recovering `Chr3_6216855` near `LST8-1`.
+    *   **Rice (`BAAP` `Mn1_AWD_Grain`)**: 247 accessions, 1,983,910 post-QC SNPs, 5 PCs. Multi-locus models identify `8:11078164` (`Os08g0282200`, `0 bp`), `EP3` (`4,067 bp`), `HAK1` (`0 bp`), and Chr4/Chr10 QTL windows within seconds (`Fast3VmrMLM`: `62.66 s`).
+    *   **Rice (`3KRG` `CULT_REPRO`)**: 1,466 accessions, 163,632 post-QC SNPs (`λ_GC`: Naive `24.433` → LMM `0.972`). Recovers `OsBT` (`Os01g0908200`, `0 bp`) across LMM, LOCO-LMM, `mrMLM`, and `Fast3VmrMLM`.
 
 ### 5. Conclusion
 *   Summary of the tool's impact on making GWAS more accessible and reproducible.
@@ -68,7 +68,6 @@
 ---
 
 ### Appendix: Supplementary Methods (Model Methodologies)
-*Note: You can use this exact section as a prompt for an LLM (like Gemini or ChatGPT) by asking: "Find me 5 recent GWAS papers that have utilized these specific models (FarmCPU, BLINK, LMM) and summarize their biological findings so I can compare them against my pipeline's methodology."*
 
 #### 1. Naive GLM (Ordinary Least Squares)
 *   **Math**: $Y = X\beta + \epsilon$
@@ -80,14 +79,14 @@
 *   **Process**: Incorporates Principal Components ($P$) derived from an LD-pruned genotype matrix as fixed covariates to control for broad population stratification.
 *   **Deviation**: None. Identical to running PLINK with `--covar` containing PCA eigenvectors.
 
-#### 3. LMM / EMMAX (Linear Mixed Model)
-*   **Math**: $Y = X\beta + P\alpha + Zu + \epsilon$, where $u \sim N(0, K\sigma_a^2)$
-*   **Process**: Controls for both fixed population structure ($P$) and random polygenic background/cryptic relatedness ($Z$) using a VanRaden Genomic Relationship Matrix ($K$).
-*   **Deviation**: None. CustomGWAS uses a computationally efficient Python solver to estimate variance components ($\sigma_a^2$ and $\sigma_e^2$) once (the "P3D" or EMMAX approximation) rather than re-estimating for every SNP. This matches the exact mathematical approach of the widely published EMMAX algorithm.
+#### 3. LMM (Single-$\delta$ P3D / EMMAX-Style)
+*   **Math**: $Y = X\beta + P\alpha + Zu + \epsilon$, where $u \sim N(0, K\sigma_g^2)$ and $\epsilon \sim N(0, I\sigma_e^2)$
+*   **Process**: Controls for both fixed population structure ($P$) and random polygenic relatedness using a VanRaden Genomic Relationship Matrix ($K$).
+*   **Implementation**: Estimates $\delta = \sigma_e^2/\sigma_g^2$ once on the null model via bounded 1-D REML (`run_lmm_p3d`), rotates data into the eigenbasis of $K$, and scans SNPs via generalized least squares. Matches exact GLS at the null covariance ($\max |\Delta(-\log_{10} P)| \le 3.23 \times 10^{-9}$) while differing from per-SNP REML (`GEMMA -lmm 1`) where SNPs exhibit large variance-component shifts.
 
-#### 4. LOCO-LMM (Leave-One-Chromosome-Out)
-*   **Process**: Identical to LMM, but when testing a SNP on Chromosome $C$, the kinship matrix $K$ is calculated using all SNPs *except* those on Chromosome $C$.
-*   **Deviation**: None. Matches the methodology of GCTA-MLMA-LOCO. It prevents "proximal contamination" where the SNP being tested is heavily penalized because it is included in the background kinship matrix.
+#### 4. LOCO-LMM (Leave-One-Chromosome-Out P3D LMM)
+*   **Process**: Identical to P3D LMM, except when testing chromosome $c$, the VanRaden GRM $K_{-c}$ is reconstructed using all post-QC SNPs outside chromosome $c$ and $\delta_{-c}$ is re-estimated under that chromosome's null model.
+*   **Implementation**: Eliminates proximal contamination while reusing eigendecomposition per chromosome.
 
 #### 5. Stepwise MLM
 *   **Process**: A multi-stage approach. First, a standard LMM is run. The top significant SNPs are then added iteratively as fixed covariates in subsequent scans to discover secondary associated loci that were masked by the primary peaks.
@@ -103,4 +102,8 @@
 
 #### 8. mrMLM (Multi-locus Random-SNP-effect Mixed Linear Model)
 *   **Process**: A two-stage framework. Stage 1 selects potentially associated SNPs using a random-effect mixed model. Stage 2 includes all selected SNPs in a multi-locus model, estimating their true effects using an Empirical Bayes approach.
-*   **Deviation**: **None.** CustomGWAS bridges to the official `mrMLM` R package.
+*   **Implementation**: Bridges post-QC genotypes and `psmatrix` covariates to the official `mrMLM` R package and retains QTN-level detections (`result2`) without genome-wide $\lambda_{GC}$ distortion.
+
+#### 9. Fast3VmrMLM (`Fast3VmrMLM v3.0`)
+*   **Process**: Three-variance-component compressed mixed linear model reading PLINK binary `.bed/.bim/.fam` directly via `BEDMatrix` and reporting multi-locus QTNs (`LOD`, effect, `PVE%`).
+*   **Implementation**: Executed inside an isolated native-architecture `R 4.3.3` environment (`/opt/fast3-env/bin/Rscript`) integrated cleanly into `GWAS_Pipeline_v3.ipynb` and `run_blink.R`.
