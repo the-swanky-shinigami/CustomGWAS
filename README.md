@@ -8,10 +8,12 @@ CustomGWAS Pipeline is an end-to-end GWAS (Genome-Wide Association Study) workfl
 This pipeline wraps high-performance libraries (like `pandas-plink`) and mathematically rigorous linear models in a user-friendly, transparent environment, effectively abstracting away the typical boilerplate code of GWAS while allowing researchers complete control over their parameters.
 
 ## Core Files
-- `GWAS_Pipeline_v3.ipynb`: The primary executable notebook.
-- `gwas_analytics.py`: Generates the automated PDF and Markdown summary reports.
-- `interactive_plots.py`: Renders interactive Plotly graphs (Volcano plots, Manhattan plots, LD Heatmaps) saved directly as HTML artifacts.
-- `r_blink_wrapper.py` & `run_blink.R`: External bridge scripts that safely translate massive python-loaded arrays to R environments for execution using `BLINK`, `FarmCPU`, and `mrMLM`.
+- `GWAS_Pipeline_v3.ipynb`: The primary executable notebook and single user-facing configuration control center.
+- `gwas_models.py`: Canonical statistical kernels (FWL vectorized OLS, single-$\delta$ P3D LMM/LOCO-LMM, VanRaden GRM builder, Horn's parallel analysis, and PLINK/GEMMA post-QC exporter).
+- `gwas_analytics.py`: Local GFF3 / Ensembl REST nearest-gene + bp-distance annotation and multi-page PDF/Markdown reporting.
+- `interactive_plots.py`: Interactive Plotly graphs (Volcano plots, Manhattan plots, LD Heatmaps, Locus-Zoom, LD-clumping) saved as HTML artifacts.
+- `r_blink_wrapper.py` & `run_blink.R`: External bridge scripts executing `BLINK`, `FarmCPUpp`, `mrMLM` (`FASTmrMLM`), and `Fast3VmrMLM` on the aligned post-QC matrix and PCs.
+- `run_gwas_cli.py`: Optional headless runner executing `GWAS_Pipeline_v3.ipynb` non-interactively with YAML/JSON overrides.
 
 ---
 
@@ -31,23 +33,23 @@ This pipeline wraps high-performance libraries (like `pandas-plink`) and mathema
 - **Phenotype transformation**: Detects skewness and gracefully applies log/Box-Cox transformations if enabled.
 
 ### 3. Population Structure & Kinship Correction
-- **PCA**: Automatic LD-pruning and calculation of Principal Components to control for population stratification.
-- **Kinship Matrix**: VanRaden-based genomic relationship matrix calculation for mixed models.
+- **PCA**: Automatic LD-pruning and PC computation with Horn's permutation-based parallel analysis (`PC_SELECTION_METHOD = 'parallel_analysis'`) or scree elbow (`'elbow'`).
+- **Kinship Matrix**: VanRaden allele-frequency-scaled genomic relationship matrix calculation for mixed models (`build_grm`), optionally exported (`EXPORT_POSTQC_PLINK=True`).
 
 ### 4. Association Testing Models
-The pipeline calculates associations across an array of nested linear models and multi-locus approaches:
-- **Naive GLM** (baseline)
-- **PCA-corrected GLM** (controls for population structure)
-- **EMMAX / LMM** (controls for both population structure and cryptic relatedness/kinship)
-- **LOCO-LMM** (Leave-One-Chromosome-Out LMM to prevent proximal contamination)
-- **Stepwise MLM** 
-- **Multi-locus Models**: Native integration with R packages `BLINK`, `FarmCPU`, and `mrMLM`.
+The pipeline calculates associations across nested single-locus models and multi-locus R methods:
+- **Naive GLM**: Vectorized Frisch-Waugh-Lovell OLS (or logistic regression for binary traits).
+- **PCA-GLM**: Vectorized FWL regression incorporating principal components and covariates.
+- **LMM (EMMAX / P3D-style)**: Single-variance-component linear mixed model estimating $\delta = \sigma_e^2/\sigma_g^2$ once from the null model via bounded 1-D REML with a VanRaden GRM.
+- **LOCO-LMM**: Leave-One-Chromosome-Out P3D LMM rebuilding the GRM and re-estimating $\delta$ per chromosome.
+- **Stepwise MLM**: Cofactor-conditioned multi-locus scan.
+- **Multi-locus R Models**: Unified integration on post-QC inputs with aligned PCs and real genomic coordinates for `BLINK`, `FarmCPU`/`FarmCPUpp`, `mrMLM` (`FASTmrMLM`), and `Fast3VmrMLM` (`v3.0`, QTN-level).
 
 ### 5. Post-GWAS Analytics
-- **Model Recommendation**: Evaluates the Genomic Inflation Factor ($\lambda$) for all successfully completed models and recommends the model whose $\lambda$ is closest to $1.0$ (best calibration).
+- **Calibration Diagnostic ($\lambda_{GC}$)**: Evaluates the genomic inflation factor ($\lambda_{GC}$) across genome-wide scan models (excluding QTN-level `mrMLM`/`Fast3VmrMLM`) alongside comparative QQ plots.
 - **False Discovery Control**: Bonferroni and Benjamini-Hochberg FDR ($q$-value) thresholds.
-- **Clumping**: LD-based clumping to collapse thousands of significant SNPs into independent Top Loci.
-- **Annotation**: Automatic queries against biological databases (e.g. MyGene.info) to annotate nearest genes for significant loci.
+- **Clumping**: Native Python LD-based clumping ($r^2$ + physical window) to collapse significant SNPs into independent Top Loci.
+- **Annotation**: Local GFF3/GFF3.gz nearest-gene + exact bp-distance annotation (with Ensembl REST fallback when no local GFF3 is configured).
 - **Polygenic Risk Scoring (PRS)**: Clump-and-threshold PRS evaluation with automatic holdout scoring.
 
 ---
@@ -107,13 +109,16 @@ If you wish to move this tool to another computer and run it via Docker, simply 
 - `docker/entrypoint.sh`
 
 **Required Files for Pipeline Execution**:
-- `GWAS_Pipeline_v3.ipynb`
+- `GWAS_Pipeline_v3.ipynb` (main notebook & single configuration control center)
+- `gwas_models.py`
 - `gwas_analytics.py`
 - `interactive_plots.py`
 - `r_blink_wrapper.py` & `run_blink.R`
-- `beagle.27Feb25.75f.jar` (if imputing)
+- `run_gwas_cli.py` (optional headless CLI runner for `GWAS_Pipeline_v3.ipynb`)
+- `beagle.27Feb25.75f.jar` (if Beagle imputation is enabled)
+- Local `.gff3` / `.gff3.gz` annotation files (optional, or live Ensembl REST fallback)
 - Your `runs/` directory (if you wish to keep past logs/results)
-- Your input datasets (`.csv`, `.bed/.bim/.fam`)
+- Your input datasets (`.csv`, `.bed/.bim/.fam`, `.vcf`)
 
 *(Note: There are absolutely no OS-specific complications when using Docker. The pipeline will operate identically on Windows, Linux, and macOS. The wrapper scripts intelligently map execution paths automatically).*
 
@@ -124,11 +129,12 @@ If you wish to move this tool to another computer and run it via Docker, simply 
 All outputs for a single execution are isolated within timestamped directories under `runs/` (e.g. `runs/GWAS_v3_output_20260428_112911`). 
 
 Inside, you will find:
-1. `*_gwas_results.csv`: The master table containing all calculated p-values and effects for all models.
-2. `*_top_loci.csv`: The LD-clumped significant hits across all chromosomes.
-3. `*_Summary_Report.md` / `*.pdf`: Auto-generated, presentation-ready documents outlining the quality control steps, genomic inflation, and final findings.
-4. `*.html`: Interactive plots.
-5. `pipeline.log`: Verbose trace of the entire execution.
+1. `*_gwas_results.csv`: The master table containing p-values and effect sizes across completed genome-wide scan models.
+2. `*_qtn_results.csv`: Multi-locus QTN detections (`LOD`, effect, `PVE%`) when `mrMLM` or `Fast3VmrMLM` are enabled.
+3. `*_top_loci_*.csv`: LD-clumped significant hits annotated with nearest genes and bp distances.
+4. `*_Summary_Report.md` / `*.pdf`: Auto-generated summary report covering configuration, QC, model comparison, plots, QTN detections, and tool versions.
+5. `*.html`: Interactive Manhattan, Volcano, LD Heatmap, and Locus-Zoom plots.
+6. `config_snapshot.json` & `*_pipeline.log`: Full parameter, Git commit, and software/package version provenance (plus `postqc.*` & `postqc_GRM.txt` when `EXPORT_POSTQC_PLINK=True`).
 
 ## Included Sample Data
 

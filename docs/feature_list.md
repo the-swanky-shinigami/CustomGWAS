@@ -9,10 +9,10 @@ The pipeline is fully containerized to guarantee 100% reproducibility across Lin
 
 *   **Base Image**: `rocker/r2u:24.04` (Ubuntu 24.04 with optimized R binaries).
 *   **System Dependencies**: Automatically provisions `Python 3.10+`, `R`, `Java 17 JRE` (for Beagle), `bcftools`, and C++ compilers.
-*   **PLINK Integration**: Pre-installs raw C++ `PLINK 1.9 / 2.0` binaries in the system `$PATH`.
+*   **PLINK Integration**: Compiles `PLINK v1.90` from source (`chrchang/plink-ng`) alongside `PLINK 2` and `GEMMA 0.98.5` in the system `$PATH`.
 *   **Python Environment**: An isolated virtual environment containing heavy analytical libraries (`numpy`, `pandas`, `statsmodels`, `scipy`, `pandas-plink`, `plotly`).
-*   **R Environment**: Pre-compiled installations of advanced multi-locus GWAS packages (`FarmCPUpp`, `BLINK`, `mrMLM`, `MASS`).
-*   **Jupyter Interface**: Exposes a Jupyter Notebook server on port `8888` mapped directly to your local workspace volume.
+*   **R Environment**: Pre-installed CRAN/GitHub multi-locus GWAS packages (`FarmCPUpp`, `BLINK`, `mrMLM`, `MASS`) in base R plus an isolated native-architecture `R 4.3.3` environment provisioning `Fast3VmrMLM v3.0`.
+*   **Jupyter Interface**: Exposes a Jupyter Notebook server on port `8888` mapped directly to your local workspace volume (`GWAS_Pipeline_v3.ipynb` serves as the single user-facing control center for all configuration flags).
 
 ---
 
@@ -33,7 +33,7 @@ The pipeline is fully containerized to guarantee 100% reproducibility across Lin
     *   **VCF**: Parses Variant Call Format files dynamically.
 *   **Phenotype Ingestion**: Loads the trait file, maps sample IDs, and supports both continuous and binary trait parsing.
 *   **Covariate Ingestion**: Optional loading of environmental/experimental covariates. Automatically encodes categorical text to numerics and imputes missing covariates via median replacement.
-*   **Strict Intersect Alignment**: The pipeline mathematically intersects the Genotype, Phenotype, and Covariate datasets, instantly dropping any sample that doesn't perfectly exist across all provided files.
+*   **Strict Alignment & Covariate Guard**: The pipeline intersects Genotype and Phenotype samples and requires complete sample coverage across any provided covariate file (raising an explicit error rather than zero-filling missing covariate rows).
 
 ---
 
@@ -51,7 +51,7 @@ The pipeline executes a rigorous set of genomic and statistical filters.
 
 ### C. Missing Genotype Imputation
 *   **Python Native Imputation**: Blazing fast `mean`, `median`, or `KNN` column-wise mathematical imputation.
-*   **Beagle Haplotype Imputation**: Bridges to the `Java`-based Beagle 5.4 software for advanced probabilistic imputation based on linkage disequilibrium (LD).
+*   **Beagle Haplotype Imputation**: Bridges to the `Java`-based Beagle 5.5 software (`beagle.27Feb25.75f.jar`) for haplotype-based imputation.
 
 ### D. Phenotype Transformation
 *   **Distribution Analysis**: Evaluates the phenotype for severe skewness or non-normality.
@@ -71,27 +71,25 @@ The pipeline executes a rigorous set of genomic and statistical filters.
 ## 6. 🧮 Association Testing (The Models)
 The pipeline runs the dataset through up to 8 distinct mathematical models in a single pass.
 
-### Native Python Implementations (In-Memory Matrix Algebra)
-1.  **Naive GLM**: Fast Ordinary Least Squares ($Y = X\beta + \epsilon$). Highly prone to inflation; acts as a baseline.
-2.  **PCA-GLM**: Multiple linear regression incorporating the calculated PCs as fixed effects ($Y = X\beta + P\alpha + \epsilon$).
-3.  **LMM (EMMAX)**: A Linear Mixed Model incorporating PCs as fixed effects and the Kinship matrix as a random effect. Uses the computationally efficient P3D algorithm to evaluate variance components once.
-4.  **LOCO-LMM**: Leave-One-Chromosome-Out LMM. Builds a unique Kinship matrix per chromosome (excluding the chromosome being tested) to prevent "proximal contamination."
-5.  **Stepwise MLM**: Runs a primary scan, isolates top significant hits, and iteratively adds them as fixed covariates in subsequent scans to uncover masked secondary peaks.
+*   **LMM (EMMAX / P3D-style)**: Linear Mixed Model incorporating PCs (plus optional covariates) as fixed effects and a VanRaden Genomic Relationship Matrix ($K$) as a random effect, estimating $\delta = \sigma_e^2/\sigma_g^2$ once on the null model via bounded 1-D REML before scanning.
+*   **LOCO-LMM**: Leave-One-Chromosome-Out P3D LMM. Rebuilds $K$ and re-estimates $\delta$ per chromosome using all SNPs *outside* the tested chromosome to prevent proximal contamination.
+*   **Stepwise MLM**: Conditioned multi-locus scan adding LD-filtered cofactors via shared FWL OLS.
 
-### Multi-Locus R Bridges (Calling Native R Packages)
-*The pipeline dumps QC'd data to temporary files and calls these official R algorithms, guaranteeing no mathematical deviations from published literature.*
-6.  **FarmCPU**: Iteratively segments the genome into bins, optimizing pseudo-QTNs using alternating Fixed and Random effect models.
-7.  **BLINK**: Replaces FarmCPU's bins with LD-information and uses Bayesian Information Criterion (BIC) for faster, more powerful model selection.
-8.  **mrMLM**: Multi-Locus Random-SNP-effect Mixed Linear Model using an Empirical Bayes methodology for exact multi-locus effect estimation.
+### Multi-Locus R Bridges (Post-QC Export + PCs/Map)
+*The pipeline exports the post-QC matrix (`postqc.bed/.bim/.fam`), genomic coordinates (`postqc_map.tsv`), phenotypes, and covariates/PCs (`postqc_covar.txt`) to disk and calls official R implementations:*
+6.  **FarmCPU** (`FarmCPUpp::farmcpu`) with matched PCs/covariates (`CV`).
+7.  **BLINK** (`BLINK::Blink`) with matched PCs/covariates (`CV`).
+8.  **mrMLM** (`mrMLM::FASTmrMLM`) with `psmatrix` covariates, reporting QTN-level Empirical Bayes detections from `result2`.
+9.  **Fast3VmrMLM** (`Fast3VmrMLM v3.0`) reading PLINK `postqc.*` and PCs directly via `BEDMatrix` and reporting QTN-level detections.
 
 ---
 
 ## 7. 🔬 Post-GWAS Analytics
-*   **Genomic Inflation ($\lambda_{GC}$)**: Calculates the median chi-square test statistic for every executed model.
-*   **Model Recommendation Engine**: Automatically analyzes the $\lambda_{GC}$ array and highlights the model closest to `1.0` (perfect calibration, no false inflation).
+*   **Genomic Inflation ($\lambda_{GC}$)**: Calculates the median chi-square test statistic for every genome-wide scan model (QTN-level models `mrMLM` and `Fast3VmrMLM` are excluded from $\lambda_{GC}$).
+*   **Calibration Diagnostic**: Reports the genome-wide model whose $\lambda_{GC}$ is closest to `1.0` as an inflation diagnostic alongside QQ comparison plots.
 *   **Significance Thresholds**: Computes the strict Bonferroni threshold and the Benjamini-Hochberg False Discovery Rate (FDR).
-*   **LD-Clumping**: Parses thousands of significant SNPs and collapses them into independent "Top Loci" based on a specified physical window (kb) and $r^2$ linkage threshold.
-*   **Biological Annotation**: Automatically queries the `MyGene.info` REST API (or local GFF3 files for non-human species) to annotate the nearest genes mapping to the clumped Top Loci.
+*   **LD-Clumping**: Native Python sliding-window $r^2$ clumping collapsing significant SNPs into independent "Top Loci" (with distance-based fallback).
+*   **Biological Annotation**: Annotates lead SNPs with the **nearest gene and distance in bp** using local GFF3/GFF3.gz files (e.g., Rice IRGSP-1.0, Arabidopsis TAIR10/Araport11, or user-supplied GFF3) or Ensembl REST (`overlap/region`), controlled directly via `ANNOTATION_SOURCE` and `GFF3_PATH`.
 *   **Polygenic Risk Scoring (PRS)**: Uses Clump-and-Threshold methodology to weight SNPs (using PCA or effect sizes) and evaluates predictive accuracy on a randomized holdout sample split.
 
 ---

@@ -548,7 +548,14 @@ if (use_pkg) {
         cat('BLINK compatibility mode: FarmCPU API missing; using runtime shim for FarmCPU.Prior/FarmCPU.LM.\n')
         blink_fun <- make_blink_with_farmcpu_shim(blink_fun, blink_ns)
       }
-      native_out <- blink_fun(Y = Ydf, GD = GD, GM = GM, CV = CV_use, ncpus = threads, file.output = FALSE, maxLoop = 10)
+      orig_wd <- getwd()
+      blink_wd <- tempfile('blink_wd_')
+      dir.create(blink_wd, recursive = TRUE, showWarnings = FALSE)
+      setwd(blink_wd)
+      native_out <- tryCatch(
+        blink_fun(Y = Ydf, GD = GD, GM = GM, CV = CV_use, ncpus = threads, file.output = FALSE, maxLoop = 10),
+        finally = { setwd(orig_wd); unlink(blink_wd, recursive = TRUE, force = TRUE) }
+      )
 
       gw <- if (is.list(native_out) && 'GWAS' %in% names(native_out)) as.data.frame(native_out$GWAS, stringsAsFactors = FALSE) else as.data.frame(native_out, stringsAsFactors = FALSE)
       if (is.null(gw) || nrow(gw) == 0) stop('BLINK returned no GWAS table')
