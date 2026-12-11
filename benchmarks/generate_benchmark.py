@@ -1,209 +1,177 @@
-import nbformat as nbf
+#!/usr/bin/env python3
+"""Manuscript Phase 1 Benchmark (separate from GWAS_Pipeline_v3.ipynb).
 
-nb = nbf.v4.new_notebook()
+Measures PLINK 1.9 (--linear) vs CustomGWAS's canonical FWL kernel (gwas_models.run_gwas_naive)
+using one consistent OS peak-RSS instrument (/usr/bin/time -v on Linux, -l on macOS).
+"""
 
-nb['cells'] = [
-    nbf.v4.new_markdown_cell("""\
-# 🚀 GWAS Performance Benchmark Suite
-Comparing the execution times, memory scaling, and mathematical parity of **CustomGWAS** against the raw C++ **PLINK 1.9** binary.
+import argparse
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
 
-## 1. Goal
-1. Prove **Mathematical Parity**: Does CustomGWAS math exactly equal PLINK? ($R^2 = 1.0$)
-2. Prove **Scalability**: How does memory use scale with 50k, 500k, and 2M SNPs?
-"""),
-    
-    nbf.v4.new_code_cell("""\
-import os, subprocess, time, tracemalloc
-import pandas as pd
 import numpy as np
-import plotly.graph_objects as go
+import pandas as pd
+from pandas_plink import read_plink1_bin
 from scipy import stats
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+import gwas_models
+
+
 DATASETS = [
-    {'name': 'BAAP 50k',   'prefix': 'BAAP_50k',   'snps': 50377},
-    {'name': 'BAAP 500k',  'prefix': 'BAAP_500k',  'snps': 501230},
-    {'name': 'BAAP 2M',    'prefix': 'BAAP_clean', 'snps': 2000735}
+    {"name": "BAAP 50k", "prefix": REPO_ROOT / "data" / "BAAP_50k", "snps": 50377},
+    {"name": "BAAP 500k", "prefix": REPO_ROOT / "data" / "BAAP_500k", "snps": 501230},
+    {"name": "BAAP 2M", "prefix": REPO_ROOT / "data" / "BAAP_clean", "snps": 2000735},
 ]
 
-# Temporary arrays to hold benchmarking results
-results = {
-    'Dataset': [],
-    'SNPs': [],
-    'PLINK_Time_sec': [],
-    'PLINK_Mem_MB': [],
-    'CustomGWAS_Time_sec': [],
-    'CustomGWAS_Mem_MB': []
-}
-"""),
-    
-    nbf.v4.new_markdown_cell("## 2. Core Execution Kernels"),
-    
-    nbf.v4.new_code_cell("""\
-def run_plink(dataset_prefix, threads=1):
-    cwd = os.getcwd()
-    cmd = [
-        '/usr/bin/time', '-l', 
-        './plink', '--bfile', dataset_prefix, '--pheno', 'pheno_plink.txt',
-        '--linear', '--allow-no-sex', '--out', f'benchmark_out_{dataset_prefix}',
-        '--threads', str(threads)
-    ]
-    
-    start_time = time.time()
-    res = subprocess.run(cmd, capture_output=True, text=True)
-    end_time = time.time()
-    
-    # Parse memory from time -l (Mac format)
-    # Output is on stderr
-    peak_mem_bytes = 0
-    for line in res.stderr.split('\\n'):
-        if 'maximum resident set size' in line:
-            parts = line.strip().split()
-            peak_mem_bytes = int(parts[0])
+
+def run_with_os_rss(cmd, cwd=None):
+    """Execute command under /usr/bin/time (-v on Linux, -l on macOS) and return (seconds, peak_rss_mb)."""
+    sys_name = platform.system()
+    if sys_name == "Linux":
+        timed_cmd = ["/usr/bin/time", "-v"] + list(cmd)
+    else:
+        timed_cmd = ["/usr/bin/time", "-l"] + list(cmd)
+
+    t0 = time.perf_counter()
+    res = subprocess.run(timed_cmd, cwd=cwd, capture_output=True, text=True)
+    dt = time.perf_counter() - t0
+    if res.returncode != 0:
+        raise RuntimeError(f"Command failed ({res.returncode}): {' '.join(cmd)}\n{res.stderr}")
+
+    rss_mb = np.nan
+    for line in res.stderr.splitlines():
+        if sys_name == "Linux" and "Maximum resident set size (kbytes):" in line:
+            kb = int(line.split(":", 1)[1].strip())
+            rss_mb = kb / 1024.0
             break
-            
-    wall_time = end_time - start_time
-    mem_mb = peak_mem_bytes / (1024 * 1024)
-    return wall_time, mem_mb
+        if sys_name != "Linux" and "maximum resident set size" in line:
+            b = int(line.strip().split()[0])
+            rss_mb = b / (1024.0 * 1024.0)
+            break
+    return dt, rss_mb
 
-# ---------------------------------------------------------
-# CustomGWAS Minimal Python Runner (Naive GLM Vectorized)
-# ---------------------------------------------------------
-from pandas_plink import read_plink1_bin
 
-def run_custom_gwas(dataset_prefix):
-    # Start tracker exclusively for this python scope
-    tracemalloc.start()
-    start_time = time.time()
-    
-    # 1. Load Genotypes
-    geno_path = f"{dataset_prefix}.bed"
-    G = read_plink1_bin(geno_path, verbose=False)
-    G_vals = G.values
-    
-    # 2. Load Phenotypes
-    pheno_df = pd.read_csv('pheno_benchmark.csv').set_index('Sample_ID')
-    Y = pheno_df['Mn1_AWD_Grain'].values
-    
-    # Missing phenotypic replacement safely
-    y_mask = ~np.isnan(Y)
-    Y_clean = Y[y_mask]
-    G_clean = G_vals[y_mask, :]
-    
-    # 3. Vectorized FWL OLS Math (Exactly as used in CustomGWAS)
-    n = Y_clean.shape[0]
-    Y_centered = Y_clean - np.mean(Y_clean)
-    
-    # Impute missing genotypes with mean linearly
-    col_means = np.nanmean(G_clean, axis=0, keepdims=True)
-    inds = np.where(np.isnan(G_clean))
-    G_clean[inds] = np.take(col_means[0], inds[1])
-    
-    G_centered = G_clean - np.mean(G_clean, axis=0, keepdims=True)
-    
-    Y_var = np.sum(Y_centered**2)
-    G_var = np.sum(G_centered**2, axis=0)
-    
-    cov = np.dot(Y_centered, G_centered)
-    beta = cov / G_var
-    
-    rss = Y_var - (cov**2) / G_var
-    mse = rss / (n - 2)
-    se = np.sqrt(mse / G_var)
-    
-    t_stat = beta / se
-    p_vals = 2 * stats.t.sf(np.abs(t_stat), df=n-2)
-    
-    end_time = time.time()
-    _, peak_mem_bytes = tracemalloc.get_traced_memory()
-    tracemalloc.stop()
-    
-    wall_time = end_time - start_time
-    mem_mb = peak_mem_bytes / (1024 * 1024)
-    
-    # Save p-vals for correlation
-    out_df = pd.DataFrame({'SNP': G.snp.values, 'P': p_vals})
-    out_df.to_csv(f"custom_out_{dataset_prefix}.csv", index=False)
-    
-    G_clean = None
-    G_vals = None
-    G = None
-    import gc; gc.collect()
-    
-    return wall_time, mem_mb
-"""),
-    
-    nbf.v4.new_markdown_cell("## 3. Run Benchmark Suite"),
-    
-    nbf.v4.new_code_cell("""\
-print("Initializing Benchmark...")
+def prepare_plink_pheno(fam_path, pheno_csv, out_path, trait_col="Mn1_AWD_Grain"):
+    fam_df = pd.read_csv(fam_path, sep=r"\s+", header=None, names=["FID", "IID", "PAT", "MAT", "SEX", "PHENO"])
+    ph_df = pd.read_csv(pheno_csv)
+    id_col = ph_df.columns[0]
+    ph_df[id_col] = ph_df[id_col].astype(str)
+    ph_map = dict(zip(ph_df[id_col], pd.to_numeric(ph_df[trait_col], errors="coerce")))
+    rows = []
+    for fid, iid in zip(fam_df["FID"].astype(str), fam_df["IID"].astype(str)):
+        val = ph_map.get(iid, ph_map.get(fid, np.nan))
+        rows.append((fid, iid, "NA" if not np.isfinite(val) else f"{val:.10g}"))
+    out_df = pd.DataFrame(rows, columns=["FID", "IID", trait_col])
+    out_df.to_csv(out_path, sep=" ", header=False, index=False)
+    return out_path
 
-for dt in DATASETS:
-    print(f"\\nEvaluating {dt['name']}...")
-    
-    p_time, p_mem = run_plink(dt['prefix'])
-    print(f" > PLINK:      {p_time:.2f}s | {p_mem:.2f} MB")
-    
-    c_time, c_mem = run_custom_gwas(dt['prefix'])
-    print(f" > CustomGWAS: {c_time:.2f}s | {c_mem:.2f} MB")
-    
-    results['Dataset'].append(dt['name'])
-    results['SNPs'].append(dt['snps'])
-    results['PLINK_Time_sec'].append(p_time)
-    results['PLINK_Mem_MB'].append(p_mem)
-    results['CustomGWAS_Time_sec'].append(c_time)
-    results['CustomGWAS_Mem_MB'].append(c_mem)
 
-df_res = pd.DataFrame(results)
-"""),
-    
-    nbf.v4.new_markdown_cell("## 4. Analytical Visualization"),
-    
-    nbf.v4.new_code_cell("""\
-# --- 1. Memory Scalability Plot ---
-fig1 = go.Figure()
-fig1.add_trace(go.Scatter(x=df_res['SNPs'], y=df_res['PLINK_Mem_MB'], mode='lines+markers', name='PLINK (C++)'))
-fig1.add_trace(go.Scatter(x=df_res['SNPs'], y=df_res['CustomGWAS_Mem_MB'], mode='lines+markers', name='CustomGWAS (Python)'))
-fig1.update_layout(title="Peak Memory Ceiling (Scalability)", xaxis_title="Total SNPs Processed", yaxis_title="Peak Memory (MB)", template="plotly_white")
-fig1.show()
+def run_single_custom_glm(prefix_str, pheno_csv_str, out_csv_str, trait_col="Mn1_AWD_Grain"):
+    """Run the exact shipped gwas_models.run_gwas_naive kernel end-to-end inside its own process."""
+    G_xr = read_plink1_bin(f"{prefix_str}.bed", verbose=False)
+    G_vals = np.asarray(G_xr.values, dtype=np.float64)
+    sample_ids = G_xr.iid.values.astype(str) if hasattr(G_xr, "iid") else pd.read_csv(
+        f"{prefix_str}.fam", sep=r"\s+", header=None
+    )[1].astype(str).values
+    snp_ids = G_xr.snp.values.astype(str)
 
-# --- 2. Compute Time Plot ---
-fig2 = go.Figure()
-fig2.add_trace(go.Scatter(x=df_res['SNPs'], y=df_res['PLINK_Time_sec'], mode='lines+markers', name='PLINK (C++)'))
-fig2.add_trace(go.Scatter(x=df_res['SNPs'], y=df_res['CustomGWAS_Time_sec'], mode='lines+markers', name='CustomGWAS (Python)'))
-fig2.update_layout(title="End-to-End Compute Time", xaxis_title="Total SNPs Processed", yaxis_title="Elapsed Time (Seconds)", template="plotly_white")
-fig2.show()
+    ph_df = pd.read_csv(pheno_csv_str)
+    id_col = ph_df.columns[0]
+    ph_df[id_col] = ph_df[id_col].astype(str)
+    ph_s = pd.to_numeric(ph_df.set_index(id_col)[trait_col], errors="coerce")
+    y_raw = ph_s.reindex(sample_ids).values.astype(np.float64)
 
-# --- 3. Parity Scatter Plot ---
-# We load the largest dataset outputs (2M) to prove exact matching
-print("Loading Outputs for Correlation Proving...")
-plink_res = pd.read_csv('benchmark_out_BAAP_clean.assoc.linear', delim_whitespace=True)
-custom_res = pd.read_csv('custom_out_BAAP_clean.csv')
+    keep = np.isfinite(y_raw)
+    y_clean = y_raw[keep]
+    G_clean = G_vals[keep, :].copy()
 
-# Drop NA and align
-merged = plink_res.merge(custom_res, on='SNP')
-merged = merged.dropna(subset=['P_x', 'P_y']) # x is plink, y is custom
+    col_means = np.nanmean(G_clean, axis=0)
+    na_idx = np.where(np.isnan(G_clean))
+    if na_idx[0].size > 0:
+        G_clean[na_idx] = col_means[na_idx[1]]
 
-# Computing log10 cleanly
-plink_log = -np.log10(merged['P_x'] + 1e-300)
-custom_log = -np.log10(merged['P_y'] + 1e-300)
+    p_vals, betas, se_vals = gwas_models.run_gwas_naive(G_clean, y_clean, covariates=None, trait_type="continuous")
+    pd.DataFrame({"SNP": snp_ids, "P": p_vals, "BETA": betas, "SE": se_vals}).to_csv(out_csv_str, index=False)
 
-r2 = stats.pearsonr(plink_log, custom_log)[0] ** 2
 
-fig3 = go.Figure()
-fig3.add_trace(go.Scattergl(x=plink_log, y=custom_log, mode='markers',
-                            marker=dict(color='rgba(25, 118, 210, 0.4)', size=5),
-                            name=f"R² = {r2:.6f}"))
-fig3.add_trace(go.Scatter(x=[0, np.max(plink_log)], y=[0, np.max(plink_log)], mode='lines', name='Perfect Alignment / Parity', line=dict(color='black', dash='dash')))
+def main():
+    parser = argparse.ArgumentParser(description="Run Phase 1 GLM Benchmark (PLINK 1.9 vs CustomGWAS)")
+    parser.add_argument("--run-single-glm", nargs=3, metavar=("PREFIX", "PHENO_CSV", "OUT_CSV"),
+                        help="Internal worker mode to isolate OS RSS per CustomGWAS dataset")
+    parser.add_argument("--threads", type=int, default=1)
+    parser.add_argument("--out-dir", default=str(REPO_ROOT / "benchmarks" / "results" / "phase1_glm"))
+    args = parser.parse_args()
 
-fig3.update_layout(title=f"Mathematical Parity Check: -log10(P) [N = {len(merged)} SNPs]",
-                   xaxis_title="PLINK -log10(P)",
-                   yaxis_title="CustomGWAS -log10(P)",
-                   width=800, height=800, template="plotly_white")
-fig3.show()
-""")
-]
+    if args.run_single_glm:
+        run_single_custom_glm(*args.run_single_glm)
+        return
 
-with open('Benchmark_GWAS.ipynb', 'w') as f:
-    nbf.write(nb, f)
-    
-print("Benchmark_GWAS.ipynb created successfully!")
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    pheno_csv = REPO_ROOT / "data" / "BAAP_Pheno_Mn1_AWD_Grain.csv"
+    plink_bin = shutil.which("plink") or str(REPO_ROOT.parent.parent / "plink")
+
+    records = []
+    for dt in DATASETS:
+        pfx = dt["prefix"]
+        if not Path(f"{pfx}.bed").exists():
+            print(f"Skipping missing dataset {pfx}")
+            continue
+        name_slug = pfx.name
+        pheno_plink = out_dir / f"{name_slug}_pheno_plink.txt"
+        prepare_plink_pheno(f"{pfx}.fam", pheno_csv, pheno_plink)
+
+        plink_out = out_dir / f"plink_{name_slug}"
+        plink_cmd = [
+            plink_bin, "--bfile", str(pfx), "--pheno", str(pheno_plink),
+            "--linear", "--allow-no-sex", "--threads", str(args.threads), "--out", str(plink_out),
+        ]
+        p_time, p_mem = run_with_os_rss(plink_cmd)
+
+        custom_out = out_dir / f"custom_glm_{name_slug}.csv"
+        py_cmd = [
+            sys.executable, __file__, "--run-single-glm", str(pfx), str(pheno_csv), str(custom_out),
+        ]
+        c_time, c_mem = run_with_os_rss(py_cmd)
+
+        pl_df = pd.read_csv(f"{plink_out}.assoc.linear", sep=r"\s+")
+        cu_df = pd.read_csv(custom_out)
+        merged = pl_df.merge(cu_df, on="SNP").dropna(subset=["P_x", "P_y"])
+        pl_log = -np.log10(np.maximum(merged["P_x"].values.astype(float), 1e-300))
+        cu_log = -np.log10(np.maximum(merged["P_y"].values.astype(float), 1e-300))
+        diff = np.abs(pl_log - cu_log)
+        r2 = float(stats.pearsonr(pl_log, cu_log)[0] ** 2)
+        rho = float(stats.spearmanr(pl_log, cu_log)[0])
+
+        rec = {
+            "Dataset": dt["name"],
+            "SNPs": int(len(merged)),
+            "PLINK_Time_s": round(p_time, 3),
+            "PLINK_RSS_MB": round(p_mem, 2),
+            "CustomGWAS_Time_s": round(c_time, 3),
+            "CustomGWAS_RSS_MB": round(c_mem, 2),
+            "R2_neglog10P": r2,
+            "Spearman_rho": rho,
+            "Median_abs_delta_neglog10P": float(np.median(diff)),
+            "Max_abs_delta_neglog10P": float(np.max(diff)),
+        }
+        records.append(rec)
+        print(rec)
+
+    df_res = pd.DataFrame(records)
+    summary_csv = out_dir / "glm_benchmark_summary.csv"
+    df_res.to_csv(summary_csv, index=False)
+    print(f"Saved Phase 1 GLM benchmark summary -> {summary_csv}")
+
+
+if __name__ == "__main__":
+    main()

@@ -4,8 +4,11 @@ import requests
 import logging
 import time
 import os
+import glob
+import gzip
 import platform
 import datetime
+from urllib.parse import unquote
 
 import matplotlib
 import matplotlib.pyplot as plt
@@ -89,106 +92,231 @@ def _downsample_rank_balanced(x, y, max_points=120000, keep_mask=None, keep_frac
         sel_idx = sel_idx[np.linspace(0, len(sel_idx) - 1, num=max_points, dtype=int)]
     return x[sel_idx], y[sel_idx]
 
-def get_species_id(species_name):
-    """
-    Maps common species names to Taxonomy IDs or Ensembl names.
-    """
-    species_map = {
-        'human': 'human',
-        'homo sapiens': 'human',
-        'mouse': 'mouse',
-        'mus musculus': 'mouse',
-        'rat': 'rat',
-        'rattus norvegicus': 'rat',
-        'rice': '39947', # Oryza sativa
-        'oryza sativa': '39947',
-        'arabidopsis': '3702',
-        'arabidopsis thaliana': '3702',
-        'maize': '4577',
-        'zea mays': '4577'
-    }
-    return species_map.get(species_name.lower(), species_name)
+_GFF3_CACHE = {}
 
-def annotate_top_hits(top_loci_df, species='human', dist_kb=10):
+
+def get_species_id(species_name):
+    """Map common species names to Ensembl scientific names or Taxonomy IDs."""
+    species_map = {
+        'human': 'homo_sapiens',
+        'homo sapiens': 'homo_sapiens',
+        'mouse': 'mus_musculus',
+        'mus musculus': 'mus_musculus',
+        'rat': 'rattus_norvegicus',
+        'rattus norvegicus': 'rattus_norvegicus',
+        'rice': 'oryza_sativa',
+        'oryza sativa': 'oryza_sativa',
+        'arabidopsis': 'arabidopsis_thaliana',
+        'arabidopsis thaliana': 'arabidopsis_thaliana',
+        'maize': 'zea_mays',
+        'zea mays': 'zea_mays',
+    }
+    return species_map.get(str(species_name).strip().lower(), str(species_name).strip().lower().replace(' ', '_'))
+
+
+def _norm_gff_chrom(chrom_val):
+    s = str(chrom_val).strip()
+    sl = s.lower()
+    if sl.startswith('chr'):
+        s = s[3:]
+    if s.isdigit():
+        return str(int(s))
+    return s.upper()
+
+
+def resolve_default_gff3(species, gff3_path=None):
+    """Resolve user-supplied or bundled local GFF3 annotation file for a species."""
+    if gff3_path:
+        p = str(gff3_path).strip()
+        if os.path.exists(p):
+            return p
+        raise FileNotFoundError(f"Configured GFF3_PATH not found: {p}")
+
+    sp = str(species).strip().lower()
+    candidates = []
+    if sp in ('rice', 'oryza_sativa', 'oryza sativa'):
+        candidates.extend([
+            'data/rice_irgsp1_genes.gff3',
+            'data/rice_irgsp1_genes.gff3.gz',
+            'rice_irgsp1_genes.gff3',
+        ])
+    elif sp in ('arabidopsis', 'arabidopsis_thaliana', 'arabidopsis thaliana'):
+        for pat in ('data/Arabidopsis_thaliana*.gff3*', 'data/*Araport11*.gff3*', 'data/*TAIR10*.gff3*', 'Arabidopsis_thaliana*.gff3*'):
+            candidates.extend(sorted(glob.glob(pat)))
+
+    for cand in candidates:
+        if os.path.exists(cand):
+            return cand
+    return None
+
+
+def _parse_gff3_genes(gff3_path):
+    """Load gene/ncRNA_gene intervals per normalized chromosome from a local .gff3 or .gff3.gz file."""
+    abs_p = os.path.abspath(gff3_path)
+    if abs_p in _GFF3_CACHE:
+        return _GFF3_CACHE[abs_p]
+
+    per_chr = {}
+    opener = gzip.open if abs_p.endswith('.gz') else open
+    with opener(abs_p, 'rt', encoding='utf-8', errors='replace') as fh:
+        for line in fh:
+            if not line or line.startswith('#'):
+                continue
+            parts = line.rstrip('\n').split('\t')
+            if len(parts) < 9:
+                continue
+            ftype = parts[2]
+            if ftype not in ('gene', 'ncRNA_gene', 'pseudogene') and not ftype.endswith('_gene'):
+                continue
+            try:
+                start = int(parts[3])
+                end = int(parts[4])
+            except ValueError:
+                continue
+            chrom_key = _norm_gff_chrom(parts[0])
+            attrs = {}
+            for item in parts[8].split(';'):
+                if '=' in item:
+                    k, v = item.split('=', 1)
+                    attrs[k.strip()] = unquote(v.strip())
+            gid = attrs.get('gene_id') or attrs.get('ID', '')
+            if gid.startswith('gene:'):
+                gid = gid[5:]
+            symbol = attrs.get('Name') or attrs.get('symbol') or gid
+            desc = attrs.get('description') or attrs.get('Note') or ''
+            if ' [Source:' in desc:
+                desc = desc.split(' [Source:', 1)[0]
+            biotype = attrs.get('biotype') or ftype
+            per_chr.setdefault(chrom_key, []).append((start, end, gid, symbol, desc, biotype))
+
+    indexed = {}
+    for ck, recs in per_chr.items():
+        indexed[ck] = {
+            'starts': np.array([r[0] for r in recs], dtype=np.int64),
+            'ends': np.array([r[1] for r in recs], dtype=np.int64),
+            'ids': [r[2] for r in recs],
+            'symbols': [r[3] for r in recs],
+            'names': [r[4] for r in recs],
+            'biotypes': [r[5] for r in recs],
+        }
+    _GFF3_CACHE[abs_p] = indexed
+    return indexed
+
+
+def annotate_top_hits(
+    top_loci_df,
+    species='human',
+    dist_kb=10,
+    annotation_source='auto',
+    gff3_path=None,
+    nearest_fallback=True,
+):
+    """Annotate clumped lead SNPs with nearest gene and exact distance in bp.
+
+    Supports local GFF3/GFF3.gz files ('gff3'), live Ensembl REST queries ('ensembl'),
+    or 'auto' (prefers resolved local GFF3 when available, falling back to Ensembl REST).
     """
-    Annotates top SNPs with nearest gene information using MyGene.info API.
-    
-    Parameters:
-    -----------
-    top_loci_df : pandas.DataFrame
-        DataFrame containing 'chrom' and 'pos' columns.
-    species : str
-        Common name or taxonomy ID of the species.
-    dist_kb : int
-        Distance window to look for genes (in kb).
-        
-    Returns:
-    --------
-    pandas.DataFrame
-        Original DataFrame with 'Nearest_Gene', 'Gene_Name', 'Distance' columns added.
-    """
-    if not MYGENE_AVAILABLE:
-        print("Warning: 'mygene' library not installed. Skipping gene annotation.")
+    if top_loci_df is None or top_loci_df.empty:
         return top_loci_df
 
-    print(f"Annotating {len(top_loci_df)} loci using MyGene.info (Species: {species})...")
-    
-    mg = mygene.MyGeneInfo()
-    species_id = get_species_id(species)
-    
     annotated_df = top_loci_df.copy()
-    annotated_df['Nearest_Gene_ID'] = None
-    annotated_df['Gene_Symbol'] = None
-    annotated_df['Gene_Name'] = None
-    annotated_df['Distance_to_Gene'] = None
-    
-    # MyGene.info query_many is efficient, but works on IDs. 
-    # For genomic coordinates, we need to query one by one or use a different endpoint.
-    # MyGene.info has a 'query' method that supports genomic ranges.
-    
-    for idx, row in annotated_df.iterrows():
-        chrom = row['chrom']
-        pos = row['pos']
-        
-        # Define query range
-        q = f"genomic_pos.chr:{chrom} AND genomic_pos.start:{pos-dist_kb*1000} AND genomic_pos.end:{pos+dist_kb*1000}"
-        
+    for col in ['Gene_ID', 'Gene_Symbol', 'Gene_Name', 'Dist_Gene', 'Gene_Biotype',
+                'Within_Window', 'Nearest_Coding_Gene', 'Annotation_Source']:
+        annotated_df[col] = None
+
+    src_mode = str(annotation_source or 'auto').strip().lower()
+    resolved_gff3 = None
+    if src_mode in ('auto', 'gff3'):
         try:
-            # Query for genes in this range
-            res = mg.query(q, species=species_id, fields='symbol,name,genomic_pos', limit=1)
-            
-            if res and 'hits' in res and len(res['hits']) > 0:
-                hit = res['hits'][0]
-                annotated_df.at[idx, 'Nearest_Gene_ID'] = hit.get('_id')
-                annotated_df.at[idx, 'Gene_Symbol'] = hit.get('symbol')
-                annotated_df.at[idx, 'Gene_Name'] = hit.get('name')
-                
-                # Calculate distance
-                if 'genomic_pos' in hit:
-                    g_pos = hit['genomic_pos']
-                    # Handle if genomic_pos is a list (multiple locations)
-                    if isinstance(g_pos, list):
-                        g_pos = g_pos[0]
-                        
-                    start = g_pos.get('start', pos)
-                    end = g_pos.get('end', pos)
-                    
-                    if pos < start:
-                        dist = start - pos
-                    elif pos > end:
-                        dist = pos - end
-                    else:
-                        dist = 0 # Inside gene
-                        
-                    annotated_df.at[idx, 'Distance_to_Gene'] = dist
-            
-            # Be nice to the API
-            time.sleep(0.1)
-            
-        except Exception as e:
-            print(f"Warning: Annotation failed for {chrom}:{pos} - {e}")
-            continue
-            
+            resolved_gff3 = resolve_default_gff3(species, gff3_path=gff3_path)
+        except FileNotFoundError:
+            if src_mode == 'gff3':
+                raise
+            resolved_gff3 = None
+
+    if src_mode == 'gff3' and not resolved_gff3:
+        raise FileNotFoundError(f"ANNOTATION_SOURCE='gff3' requested, but no GFF3 found for species='{species}'.")
+
+    win_bp = int(max(0, float(dist_kb)) * 1000)
+
+    if resolved_gff3 is not None:
+        print(f"Annotating {len(annotated_df)} loci via local GFF3 ({resolved_gff3}, window=±{dist_kb} kb)...")
+        gff_idx = _parse_gff3_genes(resolved_gff3)
+        for idx, row in annotated_df.iterrows():
+            ck = _norm_gff_chrom(row['chrom'])
+            pos = int(row['pos'])
+            cdata = gff_idx.get(ck)
+            if cdata is None or cdata['starts'].size == 0:
+                annotated_df.at[idx, 'Annotation_Source'] = f'gff3:{os.path.basename(resolved_gff3)}'
+                continue
+            dists = np.maximum(0, np.maximum(cdata['starts'] - pos, pos - cdata['ends']))
+            best_i = int(np.argmin(dists))
+            best_d = int(dists[best_i])
+            biotype = cdata['biotypes'][best_i]
+            annotated_df.at[idx, 'Gene_ID'] = cdata['ids'][best_i]
+            annotated_df.at[idx, 'Gene_Symbol'] = cdata['symbols'][best_i]
+            annotated_df.at[idx, 'Gene_Name'] = cdata['names'][best_i]
+            annotated_df.at[idx, 'Dist_Gene'] = best_d
+            annotated_df.at[idx, 'Gene_Biotype'] = biotype
+            annotated_df.at[idx, 'Within_Window'] = bool(best_d <= win_bp)
+            annotated_df.at[idx, 'Annotation_Source'] = f'gff3:{os.path.basename(resolved_gff3)}'
+
+            # Also report nearest protein-coding gene when the closest feature is non-coding
+            if biotype != 'protein_coding':
+                coding_mask = np.array([b == 'protein_coding' for b in cdata['biotypes']], dtype=bool)
+                if np.any(coding_mask):
+                    coding_idx = np.where(coding_mask)[0]
+                    ci = int(coding_idx[np.argmin(dists[coding_idx])])
+                    cd = int(dists[ci])
+                    csym = cdata['symbols'][ci] or cdata['ids'][ci]
+                    annotated_df.at[idx, 'Nearest_Coding_Gene'] = f"{csym} ({cdata['ids'][ci]}, {cd} bp)"
+        return annotated_df
+
+    # Ensembl REST API fallback/mode
+    sp = get_species_id(species)
+    srv = "https://rest.ensembl.org"
+    print(f"Annotating {len(annotated_df)} loci via Ensembl REST ({sp}, initial window=±{dist_kb} kb)...")
+    search_windows_kb = [dist_kb]
+    if nearest_fallback:
+        for ext_kb in (max(dist_kb, 100), max(dist_kb, 500)):
+            if ext_kb not in search_windows_kb:
+                search_windows_kb.append(ext_kb)
+
+    for idx, row in annotated_df.iterrows():
+        c = str(row['chrom']).strip()
+        p = int(row['pos'])
+        best = None
+        best_dist = None
+        for w_kb in search_windows_kb:
+            s = max(1, p - int(w_kb * 1000))
+            e = p + int(w_kb * 1000)
+            try:
+                r = requests.get(f"{srv}/overlap/region/{sp}/{c}:{s}-{e}?feature=gene",
+                                 headers={"Content-Type": "application/json"}, timeout=15)
+                if not r.ok and not c.lower().startswith('chr'):
+                    r = requests.get(f"{srv}/overlap/region/{sp}/chr{c}:{s}-{e}?feature=gene",
+                                     headers={"Content-Type": "application/json"}, timeout=15)
+                if r.ok:
+                    genes = r.json()
+                    if genes:
+                        def _dist(g):
+                            gs, ge = int(g.get('start', p)), int(g.get('end', p))
+                            return 0 if gs <= p <= ge else min(abs(p - gs), abs(p - ge))
+                        best = min(genes, key=_dist)
+                        best_dist = int(_dist(best))
+                        break
+                time.sleep(0.1)
+            except Exception:
+                pass
+        if best is not None:
+            annotated_df.at[idx, 'Gene_ID'] = best.get('id')
+            annotated_df.at[idx, 'Gene_Symbol'] = best.get('external_name') or best.get('id')
+            annotated_df.at[idx, 'Gene_Name'] = best.get('description')
+            annotated_df.at[idx, 'Dist_Gene'] = best_dist
+            annotated_df.at[idx, 'Gene_Biotype'] = best.get('biotype')
+            annotated_df.at[idx, 'Within_Window'] = bool(best_dist <= win_bp)
+            annotated_df.at[idx, 'Annotation_Source'] = 'ensembl_rest'
+
     return annotated_df
 
 def perform_pathway_enrichment(gene_list, species='human', gene_sets='KEGG_2021_Human'):
@@ -289,18 +417,22 @@ def _add_config_page(pdf, config):
     # Organize config into sections
     sections = {
         'Input / Output': ['GENO_PATH', 'GENO_FORMAT', 'PHENO_PATH', 'COVARIATE_PATH',
-                           'TRAIT_NAME', 'TRAIT_TYPE', 'SPECIES', 'RUN_LABEL'],
+                           'TRAIT_NAME', 'TRAIT_TYPE', 'SPECIES', 'RUN_LABEL',
+                           'EXPORT_POSTQC_PLINK', 'POSTQC_EXPORT_MODE'],
         'Quality Control': ['SAMPLE_CALLRATE_THRESHOLD', 'SNP_CALLRATE_THRESHOLD',
                             'MAF_THRESHOLD', 'RUN_HWE_FILTER', 'HWE_P_THRESHOLD',
                             'IMPUTATION_METHOD', 'HET_RATE_FILTER', 'HET_RATE_N_SD',
                             'DROP_MISSING_PHENOTYPES', 'REMOVE_PHENOTYPE_OUTLIERS',
                             'OUTLIER_METHOD', 'OUTLIER_THRESHOLD'],
         'LD & PCA': ['LD_PRUNE_BEFORE_PCA', 'LD_PRUNE_R2_THRESHOLD',
-                      'LD_PRUNE_WINDOW_SIZE', 'NUM_PCS', 'AUTO_SELECT_PCS'],
+                      'LD_PRUNE_WINDOW_SIZE', 'NUM_PCS', 'AUTO_SELECT_PCS',
+                      'PC_SELECTION_METHOD', 'PARALLEL_ANALYSIS_PERMS'],
         'Models': ['RUN_NAIVE_GLM', 'RUN_PCA_GLM', 'RUN_LMM', 'RUN_LOCO_LMM',
-                   'RUN_MLM_STEPWISE', 'SIGNIFICANCE_ALPHA'],
-        'Imputation & Memory': ['RUN_BEAGLE_IMPUTATION', 'BEAGLE_JAR',
-                                 'FORCE_FLOAT32', 'MAX_MEMORY_GB'],
+                   'RUN_MLM_STEPWISE', 'RUN_BLINK', 'RUN_FARMCPU', 'RUN_MRMLM',
+                   'RUN_FAST3VMRMLM', 'FAST3VMRMLM_STAGE1_ALPHA', 'SIGNIFICANCE_ALPHA'],
+        'Annotation & Resources': ['ANNOTATION_SOURCE', 'GFF3_PATH', 'ENSEMBL_ANNOT_DIST_KB',
+                                   'RUN_BEAGLE_IMPUTATION', 'BEAGLE_JAR',
+                                   'FORCE_FLOAT32', 'MAX_MEMORY_GB', 'N_THREADS'],
         'Reproducibility': ['RANDOM_SEED', 'LOG_TO_FILE'],
     }
 
@@ -461,9 +593,9 @@ def _add_model_summary_page(pdf, summary_df, lambda_values, best_model, bonferro
                     color='#28a745' if 0.9 <= lam <= 1.1 else '#dc3545')
             y_right -= 0.023
 
-    # Best model recommendation
+    # Calibration diagnostic note (lambda is calibration, not standalone model selection)
     if best_model:
-        ax.text(0.5, 0.10, f'Recommended Model: {best_model}', fontsize=13,
+        ax.text(0.5, 0.10, f'Closest to Nominal Calibration (λ ≈ 1): {best_model}', fontsize=12,
                 fontweight='bold', ha='center', color='#0f3460',
                 bbox=dict(boxstyle='round,pad=0.5', facecolor='#e6f2ff', edgecolor='#0f3460'))
 
@@ -941,6 +1073,24 @@ def _add_session_page(pdf, config, elapsed_seconds=None, peak_memory=None):
     info_items.append(('Float dtype', 'float32' if config.get('FORCE_FLOAT32') else 'float64'))
     info_items.append(('Max memory', f"{config.get('MAX_MEMORY_GB', '?')} GB"))
 
+    tools = config.get('tools', {})
+    if isinstance(tools, dict):
+        if tools.get('git_commit'):
+            dirty = ' (dirty)' if tools.get('git_dirty') else ''
+            info_items.append(('Git commit', f"{tools.get('git_branch', '')}@{str(tools['git_commit'])[:10]}{dirty}"))
+        for tlabel, tkey in [('PLINK', 'plink'), ('GEMMA', 'gemma'), ('Rscript', 'rscript'), ('Beagle JAR SHA', 'beagle_jar_sha256')]:
+            val = tools.get(tkey)
+            if val:
+                sval = str(val)
+                if tkey == 'beagle_jar_sha256' and len(sval) > 16:
+                    sval = sval[:16] + '...'
+                info_items.append((tlabel, sval[:64]))
+        r_pkgs = tools.get('r_packages', {})
+        if isinstance(r_pkgs, dict) and r_pkgs:
+            r_str = ', '.join(f"{k}={v}" for k, v in r_pkgs.items() if v and str(v) != 'NA')
+            if r_str:
+                info_items.append(('R packages', r_str[:68]))
+
     if elapsed_seconds is not None:
         m, s = divmod(int(elapsed_seconds), 60)
         info_items.append(('Runtime', f'{m}m {s}s'))
@@ -948,9 +1098,9 @@ def _add_session_page(pdf, config, elapsed_seconds=None, peak_memory=None):
         info_items.append(('Peak traced memory', peak_memory))
 
     for label, value in info_items:
-        ax.text(0.25, y, f'{label}:', fontsize=10, ha='right', fontweight='bold', color='#333')
-        ax.text(0.28, y, str(value), fontsize=10, ha='left', color='#555')
-        y -= 0.030
+        ax.text(0.25, y, f'{label}:', fontsize=9, ha='right', fontweight='bold', color='#333')
+        ax.text(0.28, y, str(value), fontsize=9, ha='left', color='#555')
+        y -= 0.025
 
     # Config hash
     cfg_str = f"{config.get('GENO_PATH','')}|{config.get('PHENO_PATH','')}|" \
@@ -1132,6 +1282,30 @@ def generate_summary_report(report_data, output_path=None, pdf_path=None):
             # --- Top Loci Table ---
             _add_top_loci_page(pdf, top_loci, target_model)
 
+            # --- QTN-level Multi-Locus Results (mrMLM / Fast3VmrMLM) ---
+            qtn_table = report_data.get('qtn_results', pd.DataFrame())
+            if qtn_table is not None and not qtn_table.empty:
+                fig_q, ax_q = plt.subplots(figsize=(8.5, 11))
+                ax_q.axis('off')
+                ax_q.text(0.5, 0.96, 'Multi-Locus QTN Detections (mrMLM / Fast3VmrMLM)', fontsize=16,
+                          fontweight='bold', ha='center', va='top', color='#1a1a2e')
+                ax_q.text(0.5, 0.92, 'QTN-level Empirical Bayes statistics (excluded from genome-wide λ_GC)',
+                          fontsize=9, ha='center', color='#666')
+                qcols = [c for c in ['Model', 'SNP_ID', 'chrom', 'pos', 'effect', 'lod', 'p_value', 'pve_pct'] if c in qtn_table.columns]
+                qshow = qtn_table[qcols].head(28).copy()
+                for c in qshow.columns:
+                    if c in ('p_value',):
+                        qshow[c] = qshow[c].apply(lambda x: f'{float(x):.2e}' if pd.notna(x) else 'NA')
+                    elif c in ('effect', 'lod', 'pve_pct'):
+                        qshow[c] = qshow[c].apply(lambda x: f'{float(x):.4f}' if pd.notna(x) else 'NA')
+                tbl = ax_q.table(cellText=qshow.values.tolist(), colLabels=qcols, loc='upper center',
+                                 cellLoc='center', colColours=['#e6f2ff'] * len(qcols), bbox=[0.02, 0.08, 0.96, 0.80])
+                tbl.auto_set_font_size(False)
+                tbl.set_fontsize(7.5)
+                tbl.scale(1.0, 1.25)
+                pdf.savefig(fig_q, dpi=100)
+                plt.close(fig_q)
+
             # --- Pathway Enrichment ---
             _add_enrichment_page(pdf, enrichment_df)
 
@@ -1172,7 +1346,7 @@ def generate_summary_report(report_data, output_path=None, pdf_path=None):
                 if best_model:
                     lam = lambda_values.get(best_model)
                     lam_s = f' (λ={lam:.3f})' if lam else ''
-                    f.write(f"**Recommended model:** {best_model}{lam_s}  \n\n")
+                    f.write(f"**Closest to nominal calibration (λ ≈ 1):** {best_model}{lam_s}  \n\n")
                 if summary_df is not None and not summary_df.empty:
                     f.write("## Model Comparison\n\n")
                     f.write(summary_df.to_markdown(index=False))

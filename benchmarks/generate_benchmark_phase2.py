@@ -1,202 +1,153 @@
-import nbformat as nbf
+#!/usr/bin/env python3
+"""Manuscript Phase 2 Benchmark (separate from GWAS_Pipeline_v3.ipynb).
 
-nb = nbf.v4.new_notebook()
+Measures GEMMA (-gk 1 + -lmm 1) vs CustomGWAS's canonical LMM engine (gwas_models.run_gwas_lmm)
+using /usr/bin/time (-v on Linux, -l on macOS) for OS peak RSS across both tools.
+"""
 
-nb['cells'] = [
-    nbf.v4.new_markdown_cell("""\
-# 🚀 GWAS Performance Benchmark Suite: Phase 2 (Mixed Models)
-Comparing the execution times, memory scaling, and mathematical parity of **CustomGWAS LMM** against the native C++ **GEMMA** Executable.
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
 
-## 1. Goal
-1. Prove **Mathematical Parity**: Does CustomGWAS LMM math exactly equal GEMMA `-lmm 1`?
-2. Prove **Scalability**: How does memory use scale linearly for LMMs compared to C++?
-"""),
-    
-    nbf.v4.new_code_cell("""\
-import os, subprocess, time, tracemalloc
-import pandas as pd
 import numpy as np
-import plotly.graph_objects as go
+import pandas as pd
+from pandas_plink import read_plink1_bin
 from scipy import stats
 
-# Re-use the dataset pointers
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import gwas_models
+from generate_benchmark import run_with_os_rss
+
+
 DATASETS = [
-    {'name': 'BAAP 50k',   'prefix': 'BAAP_50k',   'snps': 50377},
-    {'name': 'BAAP 500k',  'prefix': 'BAAP_500k',  'snps': 501230}
+    {"name": "BAAP 50k", "prefix": REPO_ROOT / "data" / "BAAP_50k", "snps": 50377},
+    {"name": "BAAP 500k", "prefix": REPO_ROOT / "data" / "BAAP_500k", "snps": 501230},
 ]
 
-# Temporary arrays to hold benchmarking results
-results = {
-    'Dataset': [],
-    'SNPs': [],
-    'GEMMA_Time_sec': [],
-    'GEMMA_Mem_MB': [],
-    'CustomGWAS_Time_sec': [],
-    'CustomGWAS_Mem_MB': []
-}
-"""),
-    
-    nbf.v4.new_markdown_cell("## 2. Core Execution Kernels"),
-    
-    nbf.v4.new_code_cell("""\
-def run_gemma(dataset_prefix):
-    cwd = os.getcwd()
-    
-    # 1. Compute Centered Kinship Matrix (-gk 1)
-    # Output goes to output/prefix_kin.cXX.txt
-    cmd_kin = [
-        './GEMMA/bin/gemma', '-bfile', dataset_prefix, '-p', 'pheno_gemma.txt',
-        '-gk', '1', '-o', f'{dataset_prefix}_kin'
-    ]
-    subprocess.run(cmd_kin, capture_output=True)
-    
-    # 2. Run LMM (-lmm 1) using Wald Test
-    cmd_lmm = [
-        '/usr/bin/time', '-l', 
-        './GEMMA/bin/gemma', '-bfile', dataset_prefix, '-p', 'pheno_gemma.txt',
-        '-k', f'output/{dataset_prefix}_kin.cXX.txt', '-lmm', '1', '-o', f'{dataset_prefix}_lmm'
-    ]
-    
-    start_time = time.time()
-    res = subprocess.run(cmd_lmm, capture_output=True, text=True)
-    end_time = time.time()
-    
-    # Parse memory from time -l (Mac format)
-    peak_mem_bytes = 0
-    for line in res.stderr.split('\\n'):
-        if 'maximum resident set size' in line:
-            parts = line.strip().split()
-            peak_mem_bytes = int(parts[0])
-            break
-            
-    wall_time = end_time - start_time
-    mem_mb = peak_mem_bytes / (1024 * 1024)
-    return wall_time, mem_mb
 
-# ---------------------------------------------------------
-# CustomGWAS Minimal LMM Runner (Using native pipeline methods)
-# ---------------------------------------------------------
-from pandas_plink import read_plink1_bin
-import test_pipeline_v3 as cp
+def prepare_gemma_pheno(fam_path, pheno_csv, out_path, trait_col="Mn1_AWD_Grain"):
+    fam_df = pd.read_csv(fam_path, sep=r"\s+", header=None, names=["FID", "IID", "PAT", "MAT", "SEX", "PHENO"])
+    ph_df = pd.read_csv(pheno_csv)
+    id_col = ph_df.columns[0]
+    ph_df[id_col] = ph_df[id_col].astype(str)
+    ph_map = dict(zip(ph_df[id_col], pd.to_numeric(ph_df[trait_col], errors="coerce")))
+    with open(out_path, "w", encoding="utf-8") as fh:
+        for fid, iid in zip(fam_df["FID"].astype(str), fam_df["IID"].astype(str)):
+            val = ph_map.get(iid, ph_map.get(fid, np.nan))
+            fh.write("NA\n" if not np.isfinite(val) else f"{val:.10g}\n")
+    return out_path
 
-def run_custom_lmm(dataset_prefix):
-    tracemalloc.start()
-    start_time = time.time()
-    
-    # 1. Load Genotypes
-    geno_path = f"{dataset_prefix}.bed"
-    G = read_plink1_bin(geno_path, verbose=False)
-    G_vals = G.values
-    
-    # 2. Load Phenotypes
-    pheno_df = pd.read_csv('pheno_benchmark.csv').set_index('Sample_ID')
-    Y = pheno_df['Mn1_AWD_Grain'].values
-    
-    # Filter NAs
-    y_mask = ~np.isnan(Y)
-    Y_clean = Y[y_mask]
-    G_clean = G_vals[y_mask, :]
-    
-    # 3. CustomGWAS Core LMM Architecture
-    PCs = np.zeros((len(Y_clean), 0))
-    
-    # We must mock snp_metadata matching pandas_plink indexing
-    snp_metadata = pd.DataFrame({
-        'snp': G.snp.values,
-        'chrom': G.chrom.values,
-        'pos': G.pos.values
-    })
-    
-    # Run exact Native CustomGWAS LMM Pipeline Module
-    p_vals, b_out, se_out = cp.run_gwas_lmm(G_clean, Y_clean, PCs, snp_metadata, loco=False)
-    
-    end_time = time.time()
-    _, peak_mem_bytes = tracemalloc.get_traced_memory()
-    tracemalloc.stop()
-    
-    wall_time = end_time - start_time
-    mem_mb = peak_mem_bytes / (1024 * 1024)
-    
-    # Save Custom outputs
-    out_df = pd.DataFrame({'SNP': G.snp.values, 'P': p_vals})
-    out_df.to_csv(f"custom_lmm_{dataset_prefix}.csv", index=False)
-    
-    G_clean = None; G_vals = None; G = None
-    import gc; gc.collect()
-    
-    return wall_time, mem_mb
-"""),
-    
-    nbf.v4.new_markdown_cell("## 3. Run Benchmark Suite (LMM)"),
-    
-    nbf.v4.new_code_cell("""\
-print("Initializing LMM Benchmark...")
 
-for dt in DATASETS:
-    print(f"\\nEvaluating {dt['name']}...")
-    
-    g_time, g_mem = run_gemma(dt['prefix'])
-    print(f" > GEMMA LMM:  {g_time:.2f}s | {g_mem:.2f} MB")
-    
-    c_time, c_mem = run_custom_lmm(dt['prefix'])
-    print(f" > CustomGWAS: {c_time:.2f}s | {c_mem:.2f} MB")
-    
-    results['Dataset'].append(dt['name'])
-    results['SNPs'].append(dt['snps'])
-    results['GEMMA_Time_sec'].append(g_time)
-    results['GEMMA_Mem_MB'].append(g_mem)
-    results['CustomGWAS_Time_sec'].append(c_time)
-    results['CustomGWAS_Mem_MB'].append(c_mem)
+def run_single_custom_lmm(prefix_str, pheno_csv_str, out_csv_str, trait_col="Mn1_AWD_Grain"):
+    """Run shipped gwas_models.run_gwas_lmm inside an isolated process for accurate OS RSS measurement."""
+    G_xr = read_plink1_bin(f"{prefix_str}.bed", verbose=False)
+    G_vals = np.asarray(G_xr.values, dtype=np.float64)
+    sample_ids = G_xr.iid.values.astype(str)
+    snp_ids = G_xr.snp.values.astype(str)
+    chroms = G_xr.chrom.values.astype(str)
+    pos = G_xr.pos.values
 
-df_res = pd.DataFrame(results)
-"""),
-    
-    nbf.v4.new_markdown_cell("## 4. Analytical Visualization (LMM)"),
-    
-    nbf.v4.new_code_cell("""\
-# --- 1. Memory Scalability Plot ---
-fig1 = go.Figure()
-fig1.add_trace(go.Scatter(x=df_res['SNPs'], y=df_res['GEMMA_Mem_MB'], mode='lines+markers', name='GEMMA (-lmm)'))
-fig1.add_trace(go.Scatter(x=df_res['SNPs'], y=df_res['CustomGWAS_Mem_MB'], mode='lines+markers', name='CustomGWAS LMM'))
-fig1.update_layout(title="Peak Memory Ceiling (LMM Scability)", xaxis_title="Total SNPs Processed", yaxis_title="Peak Memory (MB)", template="plotly_white")
-fig1.show()
+    ph_df = pd.read_csv(pheno_csv_str)
+    id_col = ph_df.columns[0]
+    ph_df[id_col] = ph_df[id_col].astype(str)
+    ph_s = pd.to_numeric(ph_df.set_index(id_col)[trait_col], errors="coerce")
+    y_raw = ph_s.reindex(sample_ids).values.astype(np.float64)
 
-# --- 2. Compute Time Plot ---
-fig2 = go.Figure()
-fig2.add_trace(go.Scatter(x=df_res['SNPs'], y=df_res['GEMMA_Time_sec'], mode='lines+markers', name='GEMMA (-lmm)'))
-fig2.add_trace(go.Scatter(x=df_res['SNPs'], y=df_res['CustomGWAS_Time_sec'], mode='lines+markers', name='CustomGWAS LMM'))
-fig2.update_layout(title="LMM End-to-End Compute Time", xaxis_title="Total SNPs Processed", yaxis_title="Elapsed Time (Seconds)", template="plotly_white")
-fig2.show()
+    keep = np.isfinite(y_raw)
+    y_clean = y_raw[keep]
+    G_clean = G_vals[keep, :].copy()
 
-# --- 3. Parity Correlation ---
-print("Loading Outputs for Mixed Model Validation...")
-# GEMMA output separates columns by tab/space. 'rs' is SNP column, 'p_wald' is p_value.
-gemma_res = pd.read_csv('output/BAAP_500k_lmm.assoc.txt', sep='\\t')
-custom_res = pd.read_csv('custom_lmm_BAAP_500k.csv')
+    col_means = np.nanmean(G_clean, axis=0)
+    na_idx = np.where(np.isnan(G_clean))
+    if na_idx[0].size > 0:
+        G_clean[na_idx] = col_means[na_idx[1]]
 
-merged = gemma_res.merge(custom_res, left_on='rs', right_on='SNP').dropna(subset=['p_wald', 'P'])
+    PCs = np.zeros((len(y_clean), 0), dtype=np.float64)
+    snp_meta = pd.DataFrame({"SNP_ID": snp_ids, "chrom": chroms, "pos": pos})
+    p_vals, b_out, se_out = gwas_models.run_gwas_lmm(G_clean, y_clean, PCs, snp_meta, loco=False)
+    pd.DataFrame({"SNP": snp_ids, "P": p_vals, "BETA": b_out, "SE": se_out}).to_csv(out_csv_str, index=False)
 
-# Computing log10
-gemma_log = -np.log10(merged['p_wald'] + 1e-300)
-custom_log = -np.log10(merged['P'] + 1e-300)
 
-r2 = stats.pearsonr(gemma_log, custom_log)[0] ** 2
+def main():
+    parser = argparse.ArgumentParser(description="Run Phase 2 LMM Benchmark (GEMMA vs CustomGWAS)")
+    parser.add_argument("--run-single-lmm", nargs=3, metavar=("PREFIX", "PHENO_CSV", "OUT_CSV"))
+    parser.add_argument("--out-dir", default=str(REPO_ROOT / "benchmarks" / "results" / "phase2_lmm"))
+    args = parser.parse_args()
 
-fig3 = go.Figure()
-fig3.add_trace(go.Scattergl(x=gemma_log, y=custom_log, mode='markers',
-                            marker=dict(color='rgba(210, 25, 25, 0.4)', size=5),
-                            name=f"R² = {r2:.6f}"))
-fig3.add_trace(go.Scatter(x=[0, np.max(gemma_log)], y=[0, np.max(gemma_log)], mode='lines', name='Perfect Alignment', line=dict(color='black', dash='dash')))
+    if args.run_single_lmm:
+        run_single_custom_lmm(*args.run_single_lmm)
+        return
 
-fig3.update_layout(title=f"LMM Parity Check: GEMMA vs CustomGWAS [N = {len(merged)}]",
-                   xaxis_title="GEMMA -log10(P)",
-                   yaxis_title="CustomGWAS -log10(P)",
-                   width=800, height=800, template="plotly_white")
-fig3.show()
-""")
-]
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    pheno_csv = REPO_ROOT / "data" / "BAAP_Pheno_Mn1_AWD_Grain.csv"
+    gemma_bin = shutil.which("gemma")
+    if not gemma_bin:
+        raise FileNotFoundError("gemma executable not found in PATH")
 
-with open('Benchmark_Phase2.ipynb', 'w') as f:
-    nbf.write(nb, f)
-    
-print("Benchmark_Phase2.ipynb created successfully!")
+    records = []
+    for dt in DATASETS:
+        pfx = dt["prefix"]
+        if not Path(f"{pfx}.bed").exists():
+            print(f"Skipping missing dataset {pfx}")
+            continue
+        name_slug = pfx.name
+        pheno_gemma = out_dir / f"{name_slug}_pheno_gemma.txt"
+        prepare_gemma_pheno(f"{pfx}.fam", pheno_csv, pheno_gemma)
+
+        # GEMMA writes outputs under ./output relative to cwd -> run with cwd=out_dir
+        gk_time, gk_mem = run_with_os_rss([
+            gemma_bin, "-bfile", str(pfx), "-p", str(pheno_gemma), "-gk", "1", "-o", f"{name_slug}_kin",
+        ], cwd=out_dir)
+
+        kin_file = out_dir / "output" / f"{name_slug}_kin.cXX.txt"
+        lmm_time, lmm_mem = run_with_os_rss([
+            gemma_bin, "-bfile", str(pfx), "-p", str(pheno_gemma),
+            "-k", str(kin_file), "-lmm", "1", "-o", f"{name_slug}_lmm",
+        ], cwd=out_dir)
+
+        custom_out = out_dir / f"custom_lmm_{name_slug}.csv"
+        c_time, c_mem = run_with_os_rss([
+            sys.executable, __file__, "--run-single-lmm", str(pfx), str(pheno_csv), str(custom_out),
+        ])
+
+        gm_df = pd.read_csv(out_dir / "output" / f"{name_slug}_lmm.assoc.txt", sep="\t")
+        cu_df = pd.read_csv(custom_out)
+        merged = gm_df.merge(cu_df, left_on="rs", right_on="SNP").dropna(subset=["p_wald", "P"])
+        gm_log = -np.log10(np.maximum(merged["p_wald"].values.astype(float), 1e-300))
+        cu_log = -np.log10(np.maximum(merged["P"].values.astype(float), 1e-300))
+        diff = np.abs(gm_log - cu_log)
+
+        rec = {
+            "Dataset": dt["name"],
+            "SNPs": int(len(merged)),
+            "GEMMA_gk_Time_s": round(gk_time, 3),
+            "GEMMA_lmm_Time_s": round(lmm_time, 3),
+            "GEMMA_Total_Time_s": round(gk_time + lmm_time, 3),
+            "GEMMA_Peak_RSS_MB": round(max(gk_mem, lmm_mem), 2),
+            "CustomGWAS_LMM_Time_s": round(c_time, 3),
+            "CustomGWAS_LMM_RSS_MB": round(c_mem, 2),
+            "R2_neglog10P": float(stats.pearsonr(gm_log, cu_log)[0] ** 2),
+            "Spearman_rho": float(stats.spearmanr(gm_log, cu_log)[0]),
+            "Median_abs_delta_neglog10P": float(np.median(diff)),
+            "Max_abs_delta_neglog10P": float(np.max(diff)),
+        }
+        records.append(rec)
+        print(rec)
+
+    df_res = pd.DataFrame(records)
+    summary_csv = out_dir / "lmm_benchmark_summary.csv"
+    df_res.to_csv(summary_csv, index=False)
+    print(f"Saved Phase 2 LMM benchmark summary -> {summary_csv}")
+
+
+if __name__ == "__main__":
+    main()
