@@ -43,15 +43,15 @@
 ### 4. Case Study & Benchmarking (Crucial for Acceptance)
 
 *   **Benchmarking (Phase 1 & 2): CustomGWAS vs C++ Natives**
-    *   *Phase 1 (Naive GLM vs PLINK v1.9)*: With vectorized Frisch-Waugh-Lovell (FWL) BLAS, CustomGWAS runs BAAP 2M SNPs faster (`11.15 s` vs. `15.80 s` single-threaded PLINK 1.9) at a steep memory trade-off (`13.48 GB` vs. `129.78 MB` Max RSS).
-    *   *Phase 2 (P3D Mixed Model vs GEMMA 0.98.5)*: CustomGWAS single-$\delta$ P3D LMM runs `3.64×` faster than per-SNP REML GEMMA on 500k SNPs (`20.12 s` vs. `73.28 s`), using `4.66 GB` vs. `383.82 MB` Max RSS, and matches exact GLS at the null covariance to `max |Δ(-log10 P)| <= 3.23e-9`.
-    *   *The Pitch*: Explicitly quantify the speed-vs-RAM trade-off alongside end-to-end orchestration, exact parity checks, and `Fast3VmrMLM` scaling to $10{,}000 \times 1\text{M}$ (`943.85 s`, `17.02 GB`).
-    *   *Methodological Note for Multi-Locus Models*: For multi-locus models (`FarmCPUpp`, `BLINK`, `mrMLM`, `Fast3VmrMLM`), CustomGWAS exports post-QC PLINK binaries, real coordinates, and aligned PCs/covariates and executes the official R packages.
+    *   *Phase 1 (Naive GLM vs PLINK v1.9)*: With multi-threaded OpenBLAS FWL projection on a 24-vCPU container, CustomGWAS runs pre-QC `BAAP_clean` 2M SNPs (`2,000,735`) faster (`11.15 s` vs. `15.80 s` single-threaded PLINK 1.9 `--threads 1`) at a steep memory trade-off (`13.48 GB` vs. `129.78 MB` Max RSS).
+    *   *Phase 2 (P3D Mixed Model vs GEMMA 0.98.5)*: CustomGWAS single-$\delta$ P3D LMM (0 PCs, VanRaden GRM) runs `3.64×` faster than per-SNP REML GEMMA (`-gk 1` centered IBS + `-lmm 1`, 0 PCs) on 500k SNPs (`20.12 s` vs. `73.28 s`), using `4.67 GB` vs. `383.82 MB` Max RSS, and matches exact GLS at the null covariance to `max |Δ(-log10 P)| <= 3.23e-9`.
+    *   *The Pitch*: Explicitly quantify the speed-vs-RAM trade-off alongside end-to-end orchestration, exact GLS/FWL verification checks, and `Fast3VmrMLM` scaling to $10{,}000 \times 1\text{M}$ (`943.85 s`, `17.02 GB`).
+    *   *Methodological Note for Multi-Locus Models*: For multi-locus models (`BLINK`, `mrMLM`, `Fast3VmrMLM`) plus build-time patched `FarmCPUpp v1.2.0` (`QuickLM.cpp` Eigen matrix-indexing fix), CustomGWAS exports post-QC PLINK binaries, real coordinates, and aligned PCs/covariates and executes R via `Rscript`.
 
 *   **Pipeline Validation on Public GWAS Resources (Replication)**
     *   To verify numerical correctness and multi-species reproducibility, the pipeline was validated across three real datasets and one synthetic 10M-cell cohort:
     *   **Arabidopsis thaliana (AtPolyDB `FT10`)**: 194 accessions, 203,813 post-QC SNPs, 42 Horn-PA PCs (`λ_GC`: Naive `3.488` → PCA `1.088` → LMM `0.952` → LOCO-LMM `0.977`). Highlights `Chr4_486261` inside `AT4G01130` (`0 bp`) proximal to `CPL3` (`~25 kb`) and `FRI` (`~215 kb`), plus Box–Cox sensitivity recovering `Chr3_6216855` near `LST8-1`.
-    *   **Rice (`BAAP` `Mn1_AWD_Grain`)**: 247 accessions, 1,983,910 post-QC SNPs, 5 PCs. Multi-locus models identify `8:11078164` (`Os08g0282200`, `0 bp`), `EP3` (`4,067 bp`), `HAK1` (`0 bp`), and Chr4/Chr10 QTL windows within seconds (`Fast3VmrMLM`: `62.66 s`).
+    *   **Rice (`BAAP` `Mn1_AWD_Grain`)**: 247 accessions, 1,983,910 post-QC SNPs, 5 PCs. `BLINK` and `FarmCPUpp` returned `seqQTN = NULL` (no pseudo-QTN exceeded threshold); `LMM`/`LOCO-LMM` identify `Os08g0282200` (`0 bp`), while `mrMLM` (`21` QTNs) and `Fast3VmrMLM` (`30` QTNs, `62.66 s`, `svpal = 0.05`) capture `10:10324902`, `EP3` (`4,067 bp`), and `HAK1` (`0 bp`).
     *   **Rice (`3KRG` `CULT_REPRO`)**: 1,466 accessions, 163,632 post-QC SNPs (`λ_GC`: Naive `24.433` → LMM `0.972`). Recovers `OsBT` (`Os01g0908200`, `0 bp`) across LMM, LOCO-LMM, `mrMLM`, and `Fast3VmrMLM`.
 
 ### 5. Conclusion
@@ -94,11 +94,11 @@
 
 #### 6. FarmCPU (Fixed and random model Circuit Probability Unification)
 *   **Math/Process**: Iteratively utilizes a Fixed Effect Model (FEM) to test SNPs and a Random Effect Model (REM) to optimize a set of "pseudo-quantitative trait nucleotides (QTNs)". It divides the genome into bins to avoid overfitting.
-*   **Deviation**: **None.** CustomGWAS safely bridges the Python data arrays into R, calling the official `FarmCPU` / `FarmCPUpp` R package. It executes the exact original algorithm.
+*   **Implementation**: Bridges post-QC binaries/maps and matched PCs/covariates to `FarmCPUpp::farmcpu` with a build-time `QuickLM.cpp` Eigen row-assignment patch (gated against `stats::lm()` at `<= 1e-10`).
 
 #### 7. BLINK (Bayesian-information and Linkage-disequilibrium Iteratively Nested Keyway)
 *   **Process**: An evolution of FarmCPU. It eliminates the genome-binning approach of FarmCPU and replaces it with Linkage Disequilibrium (LD) information, using Bayesian Information Criterion (BIC) to select the optimal model. Faster and often more statistically powerful than FarmCPU.
-*   **Deviation**: **None.** CustomGWAS bridges to the official `BLINK` R package.
+*   **Implementation**: Bridges to the official `BLINK v0.1.0` R package in an isolated temporary working directory.
 
 #### 8. mrMLM (Multi-locus Random-SNP-effect Mixed Linear Model)
 *   **Process**: A two-stage framework. Stage 1 selects potentially associated SNPs using a random-effect mixed model. Stage 2 includes all selected SNPs in a multi-locus model, estimating their true effects using an Empirical Bayes approach.

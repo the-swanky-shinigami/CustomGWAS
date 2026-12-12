@@ -17,6 +17,7 @@ runs
 output
 archive
 benchmarks
+reproducibility
 BACKUP
 BAAP_GWAS_Run_OLD
 
