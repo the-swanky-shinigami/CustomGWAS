@@ -662,7 +662,7 @@ if (use_pkg) {
 
       if (is.list(native_out) && !is.null(native_out$result1)) {
         r1 <- as.data.frame(native_out$result1, stringsAsFactors = FALSE)
-        write.csv(r1, file = paste0(out_pref, '_mrmlm_stage1_scan.csv'), row.names = FALSE)
+        write_gwas_csv(r1, paste0(out_pref, '_mrmlm_stage1_scan.csv'))
       }
 
       # Stage C5: Parse final multi-locus QTN table from result2 (NOT stage-1 result1)

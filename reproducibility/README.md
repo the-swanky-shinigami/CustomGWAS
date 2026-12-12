@@ -18,3 +18,8 @@ Notice that `reproducibility/` is excluded from the runtime Docker image (via `.
 | `reproducibility/build_online_resource.py` | `../response/Online_Resource_Revised.xlsx` | Generates Supplementary Tables `S1`, `S2`, and `S3` programmatically from `../evidence/`. |
 | `reproducibility/build_manuscript.py` | `../response/CustomGWAS_Revised_MGG.docx`, `Cover_Letter.docx`, `Point_by_Point_Response.docx` | Builds clean revised manuscript and exports response DOCX deliverables. |
 | `reproducibility/final_gate_audit.py` | Pre-submission audit assertion | Runs `py_compile` across all `.py` files, verifies zero stale numbers/wording, checks all 11 figures & 8 deliverables, and verifies clean git tag state. |
+
+## Archive Reconciliation Note
+
+- `../evidence/{BAAP_rev,3KRG_rev}/*_qtn_results.csv` were rebuilt cleanly from their raw `*_fast3vmrmlm_fast3vmrmlm_results.csv` & `*_mrmlm_mrmlm_results.csv` outputs (`float_precision="round_trip"`) so no fixed-decimal `p_value = 0.0` truncation remains (`BAAP min = 2.04e-124`, `3KRG min = 1.50e-32`), matching `run_blink.R` (`write_gwas_csv`) + `GWAS_Pipeline_v3.ipynb` (`float_precision='round_trip'`).
+- The large frozen `2026-12-11` campaign files `*_gwas_results.csv` and `*_Summary_Report.{md,pdf}` are preserved untouched; future pipeline runs write scientific notation automatically via `write_gwas_csv()`.

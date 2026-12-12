@@ -85,9 +85,9 @@ def main() -> None:
     assert "pd.read_csv(out_path, float_precision='round_trip')" in nb_src, (
         "GWAS_Pipeline_v3.ipynb missing float_precision='round_trip' on external R CSV ingestion"
     )
-    assert "write_gwas_csv" in (REPO_ROOT / "run_blink.R").read_text(encoding="utf-8"), (
-        "run_blink.R missing write_gwas_csv scientific-notation writer"
-    )
+    r_src = (REPO_ROOT / "run_blink.R").read_text(encoding="utf-8")
+    assert "write_gwas_csv" in r_src, "run_blink.R missing write_gwas_csv scientific-notation writer"
+    assert r_src.count("write.csv(") == 1, f"Unexpected direct write.csv calls in run_blink.R ({r_src.count('write.csv(')})"
     for py_qtn_reader in [
         REPO_ROOT / "reproducibility" / "measure_fast3_rss.py",
         REPO_ROOT / "benchmarks" / "run_parity_and_scale.py",
@@ -140,6 +140,13 @@ def main() -> None:
     assert baap_min_p_s == "2.04e-124" and kr3_min_p_s == "1.50e-32"
     assert baap_min_p_s in clean_blob and baap_min_p_s in xl_blob, "BAAP Fast3 min P missing"
     assert kr3_min_p_s in clean_blob and kr3_min_p_s in xl_blob, "3KRG Fast3 min P missing"
+    for q_path, exp_n, exp_f3_min in [
+        (EVIDENCE / "BAAP_rev" / "BAAP_rev_20261211_124311_qtn_results.csv", 51, "2.04e-124"),
+        (EVIDENCE / "3KRG_rev" / "3KRG_rev_20261211_152536_qtn_results.csv", 94, "1.50e-32"),
+    ]:
+        q_unified = pd.read_csv(q_path)
+        assert len(q_unified) == exp_n and (q_unified["p_value"] > 0).all(), f"Truncated p_value=0 in {q_path.name}"
+        assert f"{float(q_unified.loc[q_unified['Model'] == 'FAST3VMRMLM', 'p_value'].min()):.2e}" == exp_f3_min
 
     # Assert 1e-300 appears ONLY on synthetic 10k x 1M contexts across all deliverables
     for label, txt in [
