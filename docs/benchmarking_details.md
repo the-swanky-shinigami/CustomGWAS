@@ -8,7 +8,7 @@ All standalone benchmarks were executed inside the reproducible ARM64 Ubuntu 24.
 
 ### Methodology
 * **PLINK 1.9 (`plink --linear`)**: Executed via `PLINK v1.9.3-dev 64-bit` using single-threaded streaming binary decoding (`--threads 1`).
-* **CustomGWAS (`gwas_models.run_gwas_naive` / `scan_glm_fwl`)**: Executed using the shipped vectorized Frisch-Waugh-Lovell (FWL) Ordinary Least Squares kernel over in-memory dense `float64` matrices using default multi-threaded OpenBLAS NumPy BLAS operations (up to 24 container vCPUs). Internal FWL equivalence against `statsmodels.OLS` (`reproducibility/fwl_vs_statsmodels.py`) was verified across 1,000 BAAP SNPs (`max |ΔP| = 2.94 × 10⁻¹⁴`, `max |Δ(-log10 P)| = 9.41 × 10⁻¹⁴`).
+* **CustomGWAS (`gwas_models.run_gwas_naive` / `scan_glm_fwl`)**: Executed using the shipped vectorized Frisch-Waugh-Lovell (FWL) Ordinary Least Squares kernel over in-memory dense `float64` matrices using default multi-threaded OpenBLAS NumPy BLAS operations (up to 24 container vCPUs). Internal FWL equivalence against `statsmodels.OLS` (`reproducibility/fwl_vs_statsmodels.py`) was verified across 1,000 BAAP SNPs (`max |ΔP| = 3.01 × 10⁻¹⁴`, `max |Δ(-log10 P)| = 7.99 × 10⁻¹⁴`; host macOS Accelerate BLAS vs. Linux OpenBLAS agrees within ~1e-15).
 
 ### Quantitative Comparison (`BAAP_clean` Pre-QC Subsets, $n = 247$)
 
@@ -39,7 +39,7 @@ All standalone benchmarks were executed inside the reproducible ARM64 Ubuntu 24.
 
 ### Analytical Inferences (Single-$\delta$ P3D vs. Exact Per-SNP REML)
 1. **Algorithmic Complexity Advantage**: Holding $\delta$ fixed from the null model avoids per-SNP REML optimization, running `2.42×` faster on 50k SNPs (`3.069 s` vs. `7.433 s`) and `3.64×` faster on 500k SNPs (`20.121 s` vs. `73.284 s`), while trading `12.45×` higher Peak RSS (`4,776.98 MB` = `4.67 GB` vs. `383.82 MB`).
-2. **Linear-Algebra Exactness vs. Between-Method Agreement**: Against an independent dense Exact GLS solver evaluated at the same null covariance $V = K + \delta I$ (`reproducibility/gls_null_cov_check.py`), CustomGWAS P3D LMM matches exact GLS to floating-point precision ($\max |\Delta(-\log_{10} P)| = 3.23 \times 10^{-9}$ on *FT10* [`n = 1,120` SNPs] and $1.07 \times 10^{-9}$ on BAAP [`n = 1,092` SNPs]). Against `GEMMA -lmm 1` with **matched** VanRaden GRM and aligned PCs across full post-QC scans, between-method agreement reaches $R^2 = 0.9754$ / $\rho = 0.9810$ (*FT10*) and $R^2 = 0.9842$ / $\rho = 0.9890$ (BAAP 2M), reflecting single-$\delta$ P3D vs. per-SNP REML (`l_remle`) optimization.
+2. **Linear-Algebra Exactness vs. Between-Method Agreement**: Against an independent dense Exact GLS solver evaluated at the same null covariance $V = K + \delta I$ (`reproducibility/gls_null_cov_check.py`), CustomGWAS P3D LMM matches exact GLS to floating-point precision ($\max |\Delta(-\log_{10} P)| = 2.01 \times 10^{-9}$ on *FT10* [`n = 1,100` SNPs] and $7.58 \times 10^{-10}$ on BAAP [`n = 1,092` SNPs]). Against `GEMMA -lmm 1` with **matched** VanRaden GRM and aligned PCs across full post-QC scans, between-method agreement reaches $R^2 = 0.9754$ / $\rho = 0.9810$ (*FT10*) and $R^2 = 0.9842$ / $\rho = 0.9890$ (BAAP 2M), reflecting single-$\delta$ P3D vs. per-SNP REML (`l_remle`) optimization.
 
 ---
 

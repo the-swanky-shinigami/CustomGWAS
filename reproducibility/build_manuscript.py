@@ -180,6 +180,17 @@ def main() -> None:
     ft_raw = json.loads((EVIDENCE_DIR / "FT10_rev" / "config_snapshot.json").read_text())
     gls_ft = json.loads((EVIDENCE_DIR / "parity" / "FT10" / "gls_null_cov_check.json").read_text())
     gls_baap = json.loads((EVIDENCE_DIR / "parity" / "BAAP" / "gls_null_cov_check.json").read_text())
+    fwl_check = json.loads((EVIDENCE_DIR / "benchmarks" / "fwl_vs_sm_ols_check.json").read_text())
+    baap_f3 = pd.read_csv(
+        EVIDENCE_DIR / "BAAP_rev" / "BAAP_rev_20261211_124311_fast3vmrmlm_fast3vmrmlm_results.csv",
+        float_precision="round_trip",
+    )
+    kr3_f3 = pd.read_csv(
+        EVIDENCE_DIR / "3KRG_rev" / "3KRG_rev_20261211_152536_fast3vmrmlm_fast3vmrmlm_results.csv",
+        float_precision="round_trip",
+    )
+    baap_f3_min_p = float(baap_f3["p"].min())
+    kr3_f3_min_p = float(kr3_f3["p"].min())
     glm_df = pd.read_csv(EVIDENCE_DIR / "benchmarks" / "glm_benchmark_summary.csv")
     lmm_df = pd.read_csv(EVIDENCE_DIR / "benchmarks" / "lmm_benchmark_summary.csv")
 
@@ -216,8 +227,8 @@ def main() -> None:
         "CustomGWAS's multi-threaded dense OpenBLAS kernels executed faster than single-threaded PLINK v1.9.3-dev on 2,000,735 SNPs (11.15 s vs. 15.80 s) and faster than GEMMA 0.98.5 per-SNP REML (-gk 1 + -lmm 1, 0 PCs) "
         "on 501,230 SNPs (20.12 s vs. 73.28 s), while incurring an explicit in-memory float64 RAM trade-off (13.48 GB vs. 129.78 MB for 2M GLM; 4.67 GB vs. 383.82 MB for 500k LMM). "
         "Across full-panel post-QC verification on Arabidopsis FT10 (n = 194, 203,813 SNPs) and BAAP (n = 247, 1,983,910 SNPs), CustomGWAS GLM and PCA-GLM agreed with PLINK --linear to PLINK's 4-significant-digit printed precision "
-        "on -log10(P) (R² >= 0.999999999, median |Δ| <= 2.46e-5, max |Δ| <= 2.17e-4), FWL OLS matched statsmodels.OLS on a 1,000-SNP subset within float64 precision (max |ΔP| = 2.94e-14), and single-δ P3D LMM matched an independent dense "
-        "Exact GLS solver at the null covariance to max |Δ(-log10 P)| <= 3.23e-9 while showing expected between-method agreement against matched GEMMA per-SNP REML (R² = 0.9754 FT10; R² = 0.9842 BAAP). "
+        f"on -log10(P) (R² >= 0.999999999, median |Δ| <= 2.46e-5, max |Δ| <= 2.17e-4), FWL OLS matched statsmodels.OLS on a 1,000-SNP subset within float64 precision (max |ΔP| = {fwl_check['max_abs_delta_p']:.2e}), and single-δ P3D LMM matched an independent dense "
+        f"Exact GLS solver at the null covariance to max |Δ(-log10 P)| <= {gls_ft['max_abs_delta_neglog10P']:.2e} while showing expected between-method agreement against matched GEMMA per-SNP REML (R² = 0.9754 FT10; R² = 0.9842 BAAP). "
         "Biological validation across Arabidopsis FT10 (raw λ_GC = 3.488 Naive to 0.977 LOCO-LMM; Box–Cox sensitivity λ_GC = 0.967), rice BAAP (where BLINK and FarmCPUpp terminated with seqQTN = NULL and returned base PC-adjusted scans while mrMLM and Fast3VmrMLM detected 21 and 30 joint-model QTNs), "
         "and the 3,000 Rice Genomes CULT_REPRO panel (n = 1,466 × 163,632 SNPs; recovering OsBT at 0 bp and 4 identical plus 20 proximate QTN pairs between mrMLM and Fast3VmrMLM) confirmed statistical calibration and multi-locus integration. "
         "Finally, Fast3VmrMLM scaled cleanly within CustomGWAS from BAAP 2M (62.66 s, 1.54 GB Max RSS, svpal = 0.05) and 3KRG (25.45 s, 2.07 GB, svpal = 0.01) to a PLINK 1.9 (--dummy) 10,000-sample × 1,000,000-SNP cohort (943.85 s, 17.02 GB, svpal = 1e-5), recovering 5/5 large-effect (0.6 SD) planted QTNs."
@@ -354,7 +365,7 @@ def main() -> None:
         "Phase 1 compared CustomGWAS FWL GLM (default 24-vCPU multi-threaded OpenBLAS/NumPy) against single-threaded PLINK v1.9.3-dev (--linear --threads 1); Phase 2 compared GEMMA 0.98.5 centered-IBS kinship + per-SNP REML (-gk 1 + -lmm 1, 0 PCs) against CustomGWAS P3D LMM (VanRaden GRM, 0 PCs; Online Resource S3A). "
         "Note that re-timing both C++ baselines and Python inside the same Linux container replaces earlier local macOS host timings (which explains PLINK shifting from 8.41 s to 15.80 s and Peak RSS growing monotonically). "
         "Numerical verification (benchmarks/run_parity_and_scale.py & reproducibility/, Online Resource S3B) comprised: (1) FWL OLS vs. statsmodels.OLS on 1,000 BAAP SNPs (reproducibility/fwl_vs_statsmodels.py); (2) full-panel post-QC GLM and PCA-GLM vs. PLINK --linear across FT10 (203,813 SNPs) and BAAP (1,983,910 SNPs); "
-        "(3) P3D LMM vs. dense Exact GLS at the same null covariance V = K + δ I across stratified SNP subsets (reproducibility/gls_null_cov_check.py; n = 1,120 FT10; n = 1,092 BAAP); and (4) full-panel P3D LMM vs. GEMMA -lmm 1 under matched (postqc VanRaden K + identical PCs) and unmatched (-gk 1 IBS + 0 PCs) designs. "
+        f"(3) P3D LMM vs. dense Exact GLS at the same null covariance V = K + δ I across stratified SNP subsets (reproducibility/gls_null_cov_check.py; n = {gls_ft['n_tested']:,} FT10; n = {gls_baap['n_tested']:,} BAAP); and (4) full-panel P3D LMM vs. GEMMA -lmm 1 under matched (postqc VanRaden K + identical PCs) and unmatched (-gk 1 IBS + 0 PCs) designs. "
         "Fast3VmrMLM scalability (reproducibility/measure_fast3_rss.py & benchmarks/run_parity_and_scale.py) was profiled on BAAP 2M (svpal = 0.05), 3KRG (svpal = 0.01), and a PLINK 1.9 (--dummy) 10,000 × 1,000,000 synthetic cohort (1% missing calls, 3 synthetic N(0, 0.02²) random covariates [no PCA], 5 planted causal SNPs with 0.6 SD additive effect each, svpal = 1e-5 explicit, 16 threads; Online Resource S3C)."
     )
 
@@ -408,7 +419,7 @@ def main() -> None:
     add_heading_p(doc, "3.2 Numerical Parity Verification Across statsmodels, PLINK, Exact GLS, and GEMMA", 2)
     add_body_p(
         doc,
-        "Direct verification of gwas_models.run_gwas_naive against statsmodels.api.OLS across a 1,000-SNP BAAP subset confirmed floating-point equivalence (max |ΔP| = 2.94e-14, max |Δ(-log10 P)| = 9.41e-14). "
+        f"Direct verification of gwas_models.run_gwas_naive against statsmodels.api.OLS across a 1,000-SNP BAAP subset confirmed floating-point equivalence (max |ΔP| = {fwl_check['max_abs_delta_p']:.2e}, max |Δ(-log10 P)| = {fwl_check['max_abs_delta_neglog10P']:.2e}). "
         "Across full post-QC panels (Figure 6A; Online Resource S3B), CustomGWAS Naive GLM and PCA-GLM agreed with matched PLINK --linear runs to PLINK's 4-significant-digit printed precision on -log10(P): "
         "FT10 (203,813 SNPs) achieved Naive R² = 0.9999999986 (rounds to 0.999999999; median |Δ(-log10 P)| = 2.31e-5, max |Δ| = 2.16e-4, top-100 overlap = 100/100, λ_PLINK = 3.4892 vs. λ_Custom = 3.4885) and "
         "PCA-GLM R² = 0.9999999924 (median |Δ| = 2.00e-5, max |Δ| = 2.16e-4, top-100 overlap = 100/100, λ_PLINK = 1.0881 vs. λ_Custom = 1.0880); BAAP (1,983,910 SNPs) achieved Naive R² = 0.9999999996 (median |Δ| = 2.46e-5, max |Δ| = 2.17e-4, top-100 overlap = 99/100, λ_PLINK = 8.2876 vs. λ_Custom = 8.2877) and PCA-GLM R² = 0.9999999925."
@@ -425,7 +436,7 @@ def main() -> None:
     add_figure_block(
         doc,
         [(FIG_DIR / "Figure_6A_GLM_Parity.png", "(A)", 3.15), (FIG_DIR / "Figure_6B_LMM_Parity.png", "(B)", 3.15)],
-        "Figure 6. Numerical concordance and method agreement on the -log10(P) scale across all 1,983,910 matched post-QC BAAP SNPs. (A) Hexbin log-density comparison of CustomGWAS Naive GLM (FWL) against PLINK v1.9.3-dev (--linear): printed-precision R² = 0.9999999996, ρ = 0.999999998, median |Δ| = 2.46e-5, max |Δ| = 2.17e-4. (B) CustomGWAS single-δ P3D LMM (δ = 2.500; Exact GLS linear-algebra match <= 1.07e-9) vs. GEMMA 0.98.5 (-lmm 1 per-SNP REML, matched K + 5 PCs): between-method agreement R² = 0.9842, ρ = 0.9890, median |Δ| = 0.0246, p99 = 0.233, max |Δ| = 1.341, top-100 overlap = 69/100."
+        f"Figure 6. Numerical concordance and method agreement on the -log10(P) scale across all 1,983,910 matched post-QC BAAP SNPs. (A) Hexbin log-density comparison of CustomGWAS Naive GLM (FWL) against PLINK v1.9.3-dev (--linear): printed-precision R² = 0.9999999996, ρ = 0.999999998, median |Δ| = 2.46e-5, max |Δ| = 2.17e-4. (B) CustomGWAS single-δ P3D LMM (δ = 2.500; Exact GLS linear-algebra match <= {gls_baap['max_abs_delta_neglog10P']:.2e}) vs. GEMMA 0.98.5 (-lmm 1 per-SNP REML, matched K + 5 PCs): between-method agreement R² = 0.9842, ρ = 0.9890, median |Δ| = 0.0246, p99 = 0.233, max |Δ| = 1.341, top-100 overlap = 69/100."
     )
 
     add_heading_p(doc, "3.3 Biological Validation: Arabidopsis FT10 (Raw Primary and Box–Cox Sensitivity)", 2)
@@ -450,7 +461,7 @@ def main() -> None:
         "Evaluating BAAP Mn1_AWD_Grain (n = 247, 1,983,910 post-QC SNPs, fixed 5 PCs; total workflow 105.5 min, peak RSS 24.79 GB) across identical post-QC inputs highlighted both cross-model behavior and algorithm-specific sensitivity limits (Figure 5A). "
         "Naive GLM (λ_GC = 8.288) inflated heavily; PCA-GLM showed mild residual inflation (1.111); and LMM (0.943, δ = 2.500) and LOCO-LMM (1.022) calibrated cleanly, localizing the top single-locus peak inside Os08g0282200 (0 bp: LMM 8:11078180 P = 1.20e-6; LOCO 8:11078164 P = 1.63e-6; Figure 5B) alongside suggestive Norton et al. (2018) intervals on Chr4 (4:19443586, P_LOCO = 1.06e-5, 8,244 bp from Os04g0395100) and Chr10 (10:10258364, P_LOCO = 1.06e-5, Os10g0344550 0 bp). "
         "Critically, inspectable R execution logs showed that both FarmCPUpp (iteration 2: 'Top SNPs have too small effects. Setting seqQTN to NULL.') and BLINK (iteration 2: 'Top snps have little effect, set seqQTN to NULL!') selected zero pseudo-QTNs on BAAP; consequently, FarmCPUpp returned per-SNP P-values identical to PCA-GLM (max |ΔP| = 1.35e-13, λ = 1.111, lead 8:11078164 P = 1.11e-6) and BLINK returned a monotone linear rescale of -log10(P_PCA) (r = 1.0000, slope = 0.927, λ = 0.984, P = 3.00e-6). "
-        "They are therefore reported transparently as baseline PC scans rather than converged multi-locus detections. By contrast, Empirical Bayes multi-locus QTN frameworks genuinely resolved multiple loci on the exact same inputs (Figure 7A): mrMLM (36.37 min) detected 21 QTNs (lead 10:10324902, LOD = 9.04, P = 1.11e-10, 12,475 bp from Os10g0345600), and Fast3VmrMLM (svpal = 0.05 auto-selected for n<1,000, filtering 1,983,910 SNPs to 4,122 stage-1 candidates in 62.66 s and 1.54 GB OS Max RSS) identified 30 joint-model QTNs including EP3 (Os02g0260200, 4,067 bp, joint LOD = 122.22, marginal PVE = 2.08%, P < 1e-300), Chr11 (11:13170766, joint LOD = 55.63; 426.8 kb from mrMLM 11:12743927), and HAK1 (Os04g0401700, 0 bp, LOD = 5.37). Because joint-model LODs evaluate conditional likelihood ratios with reduced multi-QTN residual variance, large LOD values naturally accompany moderate marginal PVE% estimates."
+        f"They are therefore reported transparently as baseline PC scans rather than converged multi-locus detections. By contrast, Empirical Bayes multi-locus QTN frameworks genuinely resolved multiple loci on the exact same inputs (Figure 7A): mrMLM (36.37 min) detected 21 QTNs (lead 10:10324902, LOD = 9.04, P = 1.11e-10, 12,475 bp from Os10g0345600), and Fast3VmrMLM (svpal = 0.05 auto-selected for n<1,000, filtering 1,983,910 SNPs to 4,122 stage-1 candidates in 62.66 s and 1.54 GB OS Max RSS) identified 30 joint-model QTNs including EP3 (Os02g0260200, 4,067 bp, joint LOD = 122.22, marginal PVE = 2.08%, P = {baap_f3_min_p:.2e}), Chr11 (11:13170766, joint LOD = 55.63; 426.8 kb from mrMLM 11:12743927), and HAK1 (Os04g0401700, 0 bp, LOD = 5.37). Because joint-model LODs evaluate conditional likelihood ratios with reduced multi-QTN residual variance, large LOD values naturally accompany moderate marginal PVE% estimates."
     )
     add_figure_block(
         doc,
@@ -463,8 +474,8 @@ def main() -> None:
         doc,
         "On 3KRG CULT_REPRO (3,024 loaded -> 1,466 post-QC aligned samples × 163,632 SNPs, 2.17% missingness, Horn PA hitting the 50/50 PC cap [PC50 obs = 144.279 > thr = 61.313]; 30.7 min total, 31.73 GB Python RSS), genomic inflation declined from Naive GLM (λ_GC = 24.433, 51,085 Bonferroni hits) through PCA-GLM (1.294) down to P3D LMM (0.972, δ = 1.746) and LOCO-LMM (1.078). "
         "Native LD clumping (P_clump <= 1e-5 window) returned 3 top clumped loci on Chr1, led by two Bonferroni-significant signals (< 3.06e-7): Os01g0899425 (P_LMM = 3.45e-8, 975 bp) and OsBT (Os01g0908200, 0 bp, P_LMM = 6.75e-8, P_LOCO = 4.11e-8; Figure 7B), alongside suggestive SNP 37876212 (P_LMM = 4.08e-6, 5,887 bp from Os01g0873300). "
-        "Notice mrMLM also peaked genome-wide at OsBT (39548506, joint LOD = 11.26, P = 5.94e-13). Across 12 chromosomes, mrMLM (38 QTNs in 17.79 min) and Fast3VmrMLM (svpal = 0.01 auto-selected for n<4,000; 56 QTNs in 25.45 s standalone / 27.73 s pipeline wrapper and 2.07 GB OS Max RSS) shared 4 identical 0-bp hits and 20 cross-method locus pairs within ±1 Mb (covering 12/38 mrMLM QTNs). "
-        "Finally, on the PLINK 1.9 (--dummy) 10,000 × 1,000,000 synthetic cohort (1% missing calls, 3 synthetic random covariates, svpal = 1e-5, 16 threads; Figure 7C), Fast3VmrMLM completed in 943.85 s (15.73 min) using 17,422.98 MB (17.02 GB) OS Max RSS and recovered all 5/5 large-effect planted QTNs (0.6 SD each; joint LOD 614.96–665.89, P < 1e-300, PVE 2.80–3.05% each; Table 4)."
+        f"Notice mrMLM also peaked genome-wide at OsBT (39548506, joint LOD = 11.26, P = 5.94e-13). Across 12 chromosomes, mrMLM (38 QTNs in 17.79 min) and Fast3VmrMLM (svpal = 0.01 auto-selected for n<4,000; 56 QTNs, lead Chr1 39742801 joint LOD = 31.82 and P = {kr3_f3_min_p:.2e}, in 25.45 s standalone / 27.73 s pipeline wrapper and 2.07 GB OS Max RSS) shared 4 identical 0-bp hits and 20 cross-method locus pairs within ±1 Mb (covering 12/38 mrMLM QTNs). "
+        "Finally, on the PLINK 1.9 (--dummy) 10,000 × 1,000,000 synthetic cohort (1% missing calls, 3 synthetic random covariates, svpal = 1e-5, 16 threads; Figure 7C), Fast3VmrMLM completed in 943.85 s (15.73 min) using 17,422.98 MB (17.02 GB) OS Max RSS and recovered all 5/5 large-effect planted QTNs (0.6 SD each; joint LOD 614.96–665.89, P < 1e-300 [IEEE-754 float64 underflow], PVE 2.80–3.05% each; Table 4)."
     )
     add_figure_block(
         doc,
@@ -481,7 +492,7 @@ def main() -> None:
             ["FT10 Box-Cox (194 × 203,813)", "Horn PA: 42/50", "3.071 / 1.113 / 0.948 / 0.967", "Chr3_6216855 (P=5.69e-6; LST8-1 2,051 bp); Chr4_486261", "Sensitivity check (post-transform Shapiro P=1e-4)"],
             ["BAAP 2M (247 × 1,983,910)", "Fixed: 5", "8.288 / 1.111 / 0.943 / 1.022 (BLINK 0.984/FarmCPU 1.111 seqQTN=NULL)", "Os08g0282200 (0 bp); EP3 (4,067 bp, LOD=122.22); HAK1 (0 bp)", "mrMLM 21 (36.4m) vs Fast3 30 QTNs (62.7s, svpal=0.05)"],
             ["3KRG (1,466 × 163,632)", "Horn PA: 50 (cap)", "24.433 / 1.294 / 0.972 / 1.078", "2 Bonf. Chr1: OsBT (0 bp, P_LOCO=4.11e-8), Os01g0899425; 3 clumps", "mrMLM 38 vs Fast3 56 QTNs (25.5s, svpal=0.01, 4 exact)"],
-            ["Synthetic 10k × 1M (10,000 × 1M)", "3 random covs (no PCA)", "QTN-level (Fast3VmrMLM v3.0, svpal=1e-5)", "5/5 exact causal QTNs (0.6 SD each; joint LOD 615-666, P<1e-300)", "PLINK 1.9 --dummy; 943.85 s (15.73 min), 17.02 GB RSS"],
+            ["Synthetic 10k × 1M (10,000 × 1M)", "3 random covs (no PCA)", "QTN-level (Fast3VmrMLM v3.0, svpal=1e-5)", "5/5 exact causal QTNs (0.6 SD each; joint LOD 615-666, P<1e-300 [underflow])", "PLINK 1.9 --dummy; 943.85 s (15.73 min), 17.02 GB RSS"],
         ],
         col_widths=[1.35, 0.88, 1.58, 1.84, 1.4], font_pt=8.0
     )
@@ -503,7 +514,7 @@ def main() -> None:
     add_heading_p(doc, "4.3 Limitations and Scope", 2)
     add_body_p(
         doc,
-        "Several limitations warrant explicit recognition: (1) Single-δ P3D vs. per-SNP REML: while exact against dense GLS at the null covariance (<= 3.23e-9), P3D fixes δ and diverges from GEMMA per-SNP REML on markers with strong variance leverage (69–74% top-100 overlap despite ρ >= 0.981; max |Δ(-log10 P)| up to 2.62 on FT10). "
+        f"Several limitations warrant explicit recognition: (1) Single-δ P3D vs. per-SNP REML: while exact against dense GLS at the null covariance (<= {gls_ft['max_abs_delta_neglog10P']:.2e}), P3D fixes δ and diverges from GEMMA per-SNP REML on markers with strong variance leverage (69–74% top-100 overlap despite ρ >= 0.981; max |Δ(-log10 P)| up to 2.62 on FT10). "
         "(2) Data & imputation scope: Table 3's raw-speed LMM comparison uses zero PCs and differs in GRM definition (-gk 1 IBS vs. VanRaden), and default R exports use pre-imputation/mean calls unless Beagle 5.5 is enabled; Table 3 also contrasts 24-vCPU BLAS against single-threaded PLINK. "
         "(3) Parameter & prior sensitivity: Horn's parallel analysis depends on RANDOM_SEED and permutation count near tight eigenvalue cutoffs (0.07% margin at FT10 PC42) and caps at 50 PCs by default (3KRG), while Fast3VmrMLM QTN counts depend on stage-1 svpal selection priors, Box–Cox need not achieve strict normality (Shapiro–Wilk P = 0.0001 on FT10), and weakly powered panels can trigger seqQTN = NULL in BLINK/FarmCPUpp (BAAP 2M). "
         "(4) Physical GFF3 & simulation scope: local GFF3 annotation captures coordinate proximity rather than causal validation, our FarmCPUpp Eigen patch under RcppEigen 0.5.0.1-1 is verified locally via stats::lm() checks pending upstream submission, and the 10k × 1M synthetic benchmark planted strong 0.6 SD additive effects to verify computational scaling rather than low-heritability detection power."

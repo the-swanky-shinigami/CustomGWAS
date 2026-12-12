@@ -279,7 +279,7 @@ def run_scale_sim(n_samples=10000, n_snps=1000000, threads=16, svpal=1e-5, seed=
     wall_s, peak_rss_mb = run_with_os_rss(cmd)
 
     qtn_file = Path(f"{out_pfx}_fast3vmrmlm_qtn_results.csv")
-    qtns = pd.read_csv(qtn_file) if qtn_file.exists() else pd.DataFrame()
+    qtns = pd.read_csv(qtn_file, float_precision="round_trip") if qtn_file.exists() else pd.DataFrame()
     planted_ids = set(bim_df.iloc[planted_snps]["snp"].astype(str))
     recovered = int(len(set(qtns["SNP"].astype(str)) & planted_ids)) if not qtns.empty and "SNP" in qtns.columns else 0
 

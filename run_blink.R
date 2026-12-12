@@ -5,6 +5,20 @@
 
 options(scipen = 999)
 
+# Preserve integer coordinates while allowing scientific notation on ultra-small P-values
+# so downstream pandas read_csv parsers never underflow fixed-decimal strings to 0.0.
+write_gwas_csv <- function(df, path) {
+  df_out <- df
+  if ("pos" %in% names(df_out)) {
+    p_int <- suppressWarnings(as.integer(df_out$pos))
+    df_out$pos <- ifelse(is.na(p_int), as.character(df_out$pos), sprintf("%d", p_int))
+  }
+  old_scipen <- getOption("scipen")
+  on.exit(options(scipen = old_scipen), add = TRUE)
+  options(scipen = 0)
+  write.csv(df_out, file = path, row.names = FALSE)
+}
+
 args <- commandArgs(trailingOnly = TRUE)
 parse_args <- function(args) {
   out <- list()
@@ -402,14 +416,14 @@ if (method == 'fast3vmrmlm') {
 
   qtn_csv <- paste0(out_pref, '_fast3vmrmlm_qtn_results.csv')
   res_csv <- paste0(out_pref, '_fast3vmrmlm_results.csv')
-  write.csv(qtn_out, file = qtn_csv, row.names = FALSE)
+  write_gwas_csv(qtn_out, qtn_csv)
   res_std <- data.frame(
     SNP = qtn_out$SNP, chrom = qtn_out$chrom, pos = qtn_out$pos,
     beta = qtn_out$effect, se = qtn_out$se, p = qtn_out$p,
     lod = qtn_out$lod, pve_pct = qtn_out$pve_pct,
     stringsAsFactors = FALSE
   )
-  write.csv(res_std, file = res_csv, row.names = FALSE)
+  write_gwas_csv(res_std, res_csv)
   cat(sprintf('FAST3VMRMLM finished: %d QTNs detected -> %s\n', nrow(res_std), res_csv))
   quit(status = 0)
 }
@@ -688,7 +702,7 @@ if (use_pkg) {
           )
         }
       }
-      write.csv(qtn_out, file = paste0(out_pref, '_mrmlm_qtn_results.csv'), row.names = FALSE)
+      write_gwas_csv(qtn_out, paste0(out_pref, '_mrmlm_qtn_results.csv'))
       results <- qtn_out
     }
 
@@ -697,7 +711,7 @@ if (use_pkg) {
       results <- results[is.finite(results$p) & !is.na(results$SNP), , drop = FALSE]
       if (nrow(results) == 0) stop(sprintf('%s native execution produced no finite p-values', toupper(method)))
     }
-    write.csv(results, file = out_file, row.names = FALSE)
+    write_gwas_csv(results, out_file)
     cat(sprintf('%s finished (%d rows); results saved to %s\n', toupper(method), nrow(results), out_file))
   }, error = function(e) {
     stop(sprintf('%s native execution failed: %s', toupper(method), e$message))

@@ -44,7 +44,7 @@ def bench_fast3(run_dir: Path, trait: str, svpal: float, threads: int = 16) -> d
         "--strict_native", "1",
     ]
     wall_s, peak_rss_mb = run_with_os_rss(cmd)
-    qtn_df = pd.read_csv(f"{out_pfx}_fast3vmrmlm_qtn_results.csv")
+    qtn_df = pd.read_csv(f"{out_pfx}_fast3vmrmlm_qtn_results.csv", float_precision="round_trip")
     return {
         "n_samples": int(manifest["n_samples"]),
         "n_snps": int(manifest["n_snps"]),

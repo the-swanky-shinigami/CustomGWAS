@@ -542,10 +542,10 @@ def main() -> None:
         )
         del gemma_df, m_lmm, x_gemma, y_custom_lmm, baap_df
 
-    baap_qtn = pd.read_csv(EVIDENCE_DIR / "BAAP_rev" / "BAAP_rev_20261211_124311_qtn_results.csv")
+    baap_qtn = pd.read_csv(EVIDENCE_DIR / "BAAP_rev" / "BAAP_rev_20261211_124311_qtn_results.csv", float_precision="round_trip")
     kr3_gwas = pd.read_csv(EVIDENCE_DIR / "3KRG_rev" / "3KRG_rev_20261211_152536_gwas_results.csv",
                            usecols=["SNP_ID", "chrom", "pos", "p_value_lmm", "p_value_loco"])
-    kr3_qtn = pd.read_csv(EVIDENCE_DIR / "3KRG_rev" / "3KRG_rev_20261211_152536_qtn_results.csv")
+    kr3_qtn = pd.read_csv(EVIDENCE_DIR / "3KRG_rev" / "3KRG_rev_20261211_152536_qtn_results.csv", float_precision="round_trip")
     kr3_cfg = json.loads((EVIDENCE_DIR / "3KRG_rev" / "config_snapshot.json").read_text())
     fast3_rss = json.loads((EVIDENCE_DIR / "sim_10k_1M" / "fast3_real_datasets_rss.json").read_text())
     sim_sum = json.loads((EVIDENCE_DIR / "sim_10k_1M" / "scale_sim_summary.json").read_text())

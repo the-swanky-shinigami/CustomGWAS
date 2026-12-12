@@ -44,7 +44,7 @@
 
 *   **Benchmarking (Phase 1 & 2): CustomGWAS vs C++ Natives**
     *   *Phase 1 (Naive GLM vs PLINK v1.9)*: With multi-threaded OpenBLAS FWL projection on a 24-vCPU container, CustomGWAS runs pre-QC `BAAP_clean` 2M SNPs (`2,000,735`) faster (`11.15 s` vs. `15.80 s` single-threaded PLINK 1.9 `--threads 1`) at a steep memory trade-off (`13.48 GB` vs. `129.78 MB` Max RSS).
-    *   *Phase 2 (P3D Mixed Model vs GEMMA 0.98.5)*: CustomGWAS single-$\delta$ P3D LMM (0 PCs, VanRaden GRM) runs `3.64×` faster than per-SNP REML GEMMA (`-gk 1` centered IBS + `-lmm 1`, 0 PCs) on 500k SNPs (`20.12 s` vs. `73.28 s`), using `4.67 GB` vs. `383.82 MB` Max RSS, and matches exact GLS at the null covariance to `max |Δ(-log10 P)| <= 3.23e-9`.
+    *   *Phase 2 (P3D Mixed Model vs GEMMA 0.98.5)*: CustomGWAS single-$\delta$ P3D LMM (0 PCs, VanRaden GRM) runs `3.64×` faster than per-SNP REML GEMMA (`-gk 1` centered IBS + `-lmm 1`, 0 PCs) on 500k SNPs (`20.12 s` vs. `73.28 s`), using `4.67 GB` vs. `383.82 MB` Max RSS, and matches exact GLS at the null covariance to `max |Δ(-log10 P)| <= 2.01e-9`.
     *   *The Pitch*: Explicitly quantify the speed-vs-RAM trade-off alongside end-to-end orchestration, exact GLS/FWL verification checks, and `Fast3VmrMLM` scaling to $10{,}000 \times 1\text{M}$ (`943.85 s`, `17.02 GB`).
     *   *Methodological Note for Multi-Locus Models*: For multi-locus models (`BLINK`, `mrMLM`, `Fast3VmrMLM`) plus build-time patched `FarmCPUpp v1.2.0` (`QuickLM.cpp` Eigen matrix-indexing fix), CustomGWAS exports post-QC PLINK binaries, real coordinates, and aligned PCs/covariates and executes R via `Rscript`.
 

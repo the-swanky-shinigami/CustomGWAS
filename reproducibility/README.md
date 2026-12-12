@@ -8,8 +8,8 @@ Notice that `reproducibility/` is excluded from the runtime Docker image (via `.
 
 | Script | Verified Evidence Produced / Checked | Notes |
 |---|---|---|
-| `reproducibility/fwl_vs_statsmodels.py` | `../evidence/benchmarks/fwl_vs_sm_ols_check.json` | Verifies FWL OLS kernel (`gwas_models.run_gwas_naive`) vs `statsmodels.OLS` across 1,000 BAAP SNPs ($\max \|\Delta P\| \le 2.94 \times 10^{-14}$). |
-| `reproducibility/gls_null_cov_check.py` | `../evidence/parity/{FT10,BAAP}/gls_null_cov_check.json` | Verifies P3D LMM vs independent dense Exact GLS under identical null covariance $V = K + \delta I$ ($\max \|\Delta(-\log_{10} P)\| \le 3.23 \times 10^{-9}$). |
+| `reproducibility/fwl_vs_statsmodels.py` | `../evidence/benchmarks/fwl_vs_sm_ols_check.json` | Verifies FWL OLS kernel (`gwas_models.run_gwas_naive`) vs `statsmodels.OLS` across 1,000 BAAP SNPs ($\max \|\Delta P\| = 3.01 \times 10^{-14}$ on macOS Accelerate BLAS; Linux OpenBLAS agrees within ~1e-15). |
+| `reproducibility/gls_null_cov_check.py` | `../evidence/parity/{FT10,BAAP}/gls_null_cov_check.json` | Verifies P3D LMM vs independent dense Exact GLS under identical null covariance $V = K + \delta I$ ($\max \|\Delta(-\log_{10} P)\| = 2.01 \times 10^{-9}$ on FT10 `n=1,100`; $7.58 \times 10^{-10}$ on BAAP `n=1,092`). |
 | `reproducibility/measure_fast3_rss.py` | `../evidence/sim_10k_1M/fast3_real_datasets_rss.json` | Profiles `Fast3VmrMLM v3.0` standalone runtime & OS Max RSS under GNU `/usr/bin/time -v` with explicit `--svpal` (`0.05` BAAP, `0.01` 3KRG). |
 | `../benchmarks/generate_benchmark.py` | `../evidence/benchmarks/glm_benchmark_summary.csv` | Phase 1 GLM (`PLINK v1.9.3-dev --threads 1` vs multi-threaded BLAS `gwas_models.run_gwas_naive`) on pre-QC `BAAP_clean` subsets (`50k`/`500k`/`2M`). |
 | `../benchmarks/generate_benchmark_phase2.py` | `../evidence/benchmarks/lmm_benchmark_summary.csv` | Phase 2 LMM (`GEMMA 0.98.5 -gk 1 + -lmm 1` vs `gwas_models.run_gwas_lmm`, 0 PCs) on `BAAP 50k`/`500k`. |

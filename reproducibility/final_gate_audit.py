@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import py_compile
 import re
 import subprocess
@@ -10,6 +11,7 @@ from pathlib import Path
 
 import docx
 import openpyxl
+import pandas as pd
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MGG_DIR = REPO_ROOT.parent
@@ -76,7 +78,26 @@ def main() -> None:
     wb = openpyxl.load_workbook(RESP / "Online_Resource_Revised.xlsx")
     assert wb.sheetnames == ["S1", "S2", "S3"], f"Unexpected sheets: {wb.sheetnames}"
 
-    # 3. Stale numbers, factual errors, & wording checks
+    # 3. Code guardrails for N1 (fixed-decimal P-value round_trip parsing + R scientific formatting)
+    nb_src = (REPO_ROOT / "GWAS_Pipeline_v3.ipynb").read_text(encoding="utf-8")
+    nb_obj = json.loads(nb_src)
+    assert "cells" in nb_obj and len(nb_obj["cells"]) > 5, "Invalid GWAS_Pipeline_v3.ipynb JSON"
+    assert "pd.read_csv(out_path, float_precision='round_trip')" in nb_src, (
+        "GWAS_Pipeline_v3.ipynb missing float_precision='round_trip' on external R CSV ingestion"
+    )
+    assert "write_gwas_csv" in (REPO_ROOT / "run_blink.R").read_text(encoding="utf-8"), (
+        "run_blink.R missing write_gwas_csv scientific-notation writer"
+    )
+    for py_qtn_reader in [
+        REPO_ROOT / "reproducibility" / "measure_fast3_rss.py",
+        REPO_ROOT / "benchmarks" / "run_parity_and_scale.py",
+        REPO_ROOT / "reproducibility" / "make_figures.py",
+    ]:
+        assert 'float_precision="round_trip"' in py_qtn_reader.read_text(encoding="utf-8"), (
+            f"{py_qtn_reader.name} missing float_precision='round_trip' on QTN CSV read"
+        )
+
+    # 4. Stale numbers, numeric recomputation checks (N1, N2, N3, N4), & wording checks
     clean_doc = docx.Document(RESP / "CustomGWAS_Revised_MGG.docx")
     clean_blob = "\n".join(
         [p.text for p in clean_doc.paragraphs]
@@ -88,8 +109,11 @@ def main() -> None:
         for r in range(1, wb[s].max_row + 1)
         for c in range(1, wb[s].max_column + 1)
     )
-    cover_blob = (RESP / "Cover_Letter.md").read_text()
-    bench_doc = (REPO_ROOT / "docs" / "benchmarking_details.md").read_text()
+    cover_blob = (RESP / "Cover_Letter.md").read_text(encoding="utf-8")
+    resp_blob = (RESP / "Point_by_Point_Response.md").read_text(encoding="utf-8")
+    cmap_blob = (RESP / "Comment_to_Change_Map.md").read_text(encoding="utf-8")
+    bench_doc = (REPO_ROOT / "docs" / "benchmarking_details.md").read_text(encoding="utf-8")
+    checklist_blob = (MGG_DIR / "MGG_Revision_Checklist.md").read_text(encoding="utf-8")
 
     for bad_num in ["31.63", "74.89", "166.07", "9,829", "9829", "2,514", "2514"]:
         assert bad_num not in xl_blob, f"Stale figure {bad_num} in Excel workbook"
@@ -99,6 +123,62 @@ def main() -> None:
         # 8.41 is only quoted in Section 2.6 explaining host->container re-timing shift
         if bad_ms != "8.41":
             assert bad_ms not in clean_blob, f"Stale figure {bad_ms} in manuscript"
+
+    # Recompute raw Fast3VmrMLM min P-values directly from evidence CSVs (N1 gate)
+    baap_f3 = pd.read_csv(
+        EVIDENCE / "BAAP_rev" / "BAAP_rev_20261211_124311_fast3vmrmlm_fast3vmrmlm_results.csv",
+        float_precision="round_trip",
+    )
+    kr3_f3 = pd.read_csv(
+        EVIDENCE / "3KRG_rev" / "3KRG_rev_20261211_152536_fast3vmrmlm_fast3vmrmlm_results.csv",
+        float_precision="round_trip",
+    )
+    assert (baap_f3["p"] > 0).all() and len(baap_f3) == 30 and (baap_f3["p"] < 2.5e-8).sum() == 20
+    assert (kr3_f3["p"] > 0).all() and len(kr3_f3) == 56 and (kr3_f3["p"] < 3.1e-7).sum() == 39
+    baap_min_p_s = f"{float(baap_f3['p'].min()):.2e}"
+    kr3_min_p_s = f"{float(kr3_f3['p'].min()):.2e}"
+    assert baap_min_p_s == "2.04e-124" and kr3_min_p_s == "1.50e-32"
+    assert baap_min_p_s in clean_blob and baap_min_p_s in xl_blob, "BAAP Fast3 min P missing"
+    assert kr3_min_p_s in clean_blob and kr3_min_p_s in xl_blob, "3KRG Fast3 min P missing"
+
+    # Assert 1e-300 appears ONLY on synthetic 10k x 1M contexts across all deliverables
+    for label, txt in [
+        ("manuscript", clean_blob),
+        ("workbook", xl_blob),
+        ("response", resp_blob),
+        ("cover", cover_blob),
+    ]:
+        for ln in txt.splitlines():
+            if "1e-300" in ln.lower():
+                assert any(tok in ln.lower() for tok in ["synthetic", "10k", "10,000", "underflow", "planted"]), (
+                    f"1e-300 used outside synthetic cohort in {label}: {ln}"
+                )
+
+    # Assert regenerated FWL / Exact GLS parity JSON values match manuscript, workbook, docs, response (N2 gate)
+    fwl_check = json.loads((EVIDENCE / "benchmarks" / "fwl_vs_sm_ols_check.json").read_text())
+    gls_ft = json.loads((EVIDENCE / "parity" / "FT10" / "gls_null_cov_check.json").read_text())
+    gls_baap = json.loads((EVIDENCE / "parity" / "BAAP" / "gls_null_cov_check.json").read_text())
+    fwl_p_s = f"{fwl_check['max_abs_delta_p']:.2e}"
+    ft_gls_s = f"{gls_ft['max_abs_delta_neglog10P']:.2e}"
+    baap_gls_s = f"{gls_baap['max_abs_delta_neglog10P']:.2e}"
+    for target_blob_name, blob in [("manuscript", clean_blob), ("workbook", xl_blob)]:
+        assert fwl_p_s in blob, f"FWL max_abs_delta_p {fwl_p_s} missing from {target_blob_name}"
+        assert ft_gls_s in blob, f"FT10 GLS max {ft_gls_s} missing from {target_blob_name}"
+        assert baap_gls_s in blob, f"BAAP GLS max {baap_gls_s} missing from {target_blob_name}"
+        ft_n_str = f"{gls_ft['n_tested']:,}" if target_blob_name == "manuscript" else str(gls_ft["n_tested"])
+        baap_n_str = f"{gls_baap['n_tested']:,}" if target_blob_name == "manuscript" else str(gls_baap["n_tested"])
+        assert ft_n_str in blob, f"FT10 GLS n_tested {ft_n_str} missing from {target_blob_name}"
+        assert baap_n_str in blob, f"BAAP GLS n_tested {baap_n_str} missing from {target_blob_name}"
+
+    for stale_n234 in ["2.94e-14", "9.41e-14", "3.23e-9", "3.23×10⁻⁹", "1.07e-9", "1,120", "1120", "1.51e-10", "8.94e-11", "e1635d7"]:
+        assert stale_n234 not in clean_blob, f"Stale N2/N3 value {stale_n234} in manuscript"
+        assert stale_n234 not in xl_blob, f"Stale N2/N3 value {stale_n234} in workbook"
+        assert stale_n234 not in cover_blob, f"Stale N2/N3 value {stale_n234} in Cover_Letter.md"
+        assert stale_n234 not in resp_blob, f"Stale N2/N3 value {stale_n234} in Point_by_Point_Response.md"
+        assert stale_n234 not in cmap_blob, f"Stale N2/N3 value {stale_n234} in Comment_to_Change_Map.md"
+        assert stale_n234 not in bench_doc, f"Stale N2/N3 value {stale_n234} in benchmarking_details.md"
+        assert stale_n234 not in checklist_blob, f"Stale N2/N3 value {stale_n234} in MGG_Revision_Checklist.md"
+    assert "Enclosed for editorial evaluation" not in cover_blob, "Cover_Letter N4 phrasing not updated"
 
     for bad_phrase in [
         "PLINK clumping",
@@ -129,11 +209,15 @@ def main() -> None:
     for h in exact_hits:
         print("  |", h.strip().replace("\n", " "))
 
-    # 4. Git clean & v1.1-mgg tag verification
+    # 5. Git clean, v1.1-mgg tag verification, & checklist SHA match (N3)
     gs = subprocess.check_output(["git", "-C", str(REPO_ROOT), "status", "--porcelain"], cwd=str(REPO_ROOT), text=True).strip()
     assert gs == "", f"Uncommitted changes in CustomGWAS_revision:\n{gs}"
     tags = subprocess.check_output(["git", "-C", str(REPO_ROOT), "tag", "-l", "v1.1-mgg"], cwd=str(REPO_ROOT), text=True).strip()
     assert tags == "v1.1-mgg", "Missing tag v1.1-mgg"
+    head_short = subprocess.check_output(["git", "-C", str(REPO_ROOT), "rev-parse", "--short", "HEAD"], cwd=str(REPO_ROOT), text=True).strip()
+    tag_short = subprocess.check_output(["git", "-C", str(REPO_ROOT), "rev-parse", "--short", "v1.1-mgg^{}"], cwd=str(REPO_ROOT), text=True).strip()
+    assert head_short == tag_short, f"v1.1-mgg tag ({tag_short}) does not point to HEAD ({head_short})"
+    assert tag_short in checklist_blob, f"MGG_Revision_Checklist.md does not reference tag SHA {tag_short}"
 
     if (BASE_ROOT / ".git").exists():
         root_gs = subprocess.check_output(["git", "-C", str(BASE_ROOT), "status", "--porcelain"], cwd=str(BASE_ROOT), text=True)
