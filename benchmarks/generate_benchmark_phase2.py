@@ -24,7 +24,7 @@ if str(REPO_ROOT) not in sys.path:
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import gwas_models
-from generate_benchmark import run_with_os_rss
+from generate_benchmark import run_with_os_metrics
 
 
 DATASETS = [
@@ -104,18 +104,18 @@ def main():
         prepare_gemma_pheno(f"{pfx}.fam", pheno_csv, pheno_gemma)
 
         # GEMMA writes outputs under ./output relative to cwd -> run with cwd=out_dir
-        gk_time, gk_mem = run_with_os_rss([
+        gk_m = run_with_os_metrics([
             gemma_bin, "-bfile", str(pfx), "-p", str(pheno_gemma), "-gk", "1", "-o", f"{name_slug}_kin",
         ], cwd=out_dir)
 
         kin_file = out_dir / "output" / f"{name_slug}_kin.cXX.txt"
-        lmm_time, lmm_mem = run_with_os_rss([
+        lmm_m = run_with_os_metrics([
             gemma_bin, "-bfile", str(pfx), "-p", str(pheno_gemma),
             "-k", str(kin_file), "-lmm", "1", "-o", f"{name_slug}_lmm",
         ], cwd=out_dir)
 
         custom_out = out_dir / f"custom_lmm_{name_slug}.csv"
-        c_time, c_mem = run_with_os_rss([
+        c_m = run_with_os_metrics([
             sys.executable, __file__, "--run-single-lmm", str(pfx), str(pheno_csv), str(custom_out),
         ])
 
@@ -129,12 +129,14 @@ def main():
         rec = {
             "Dataset": dt["name"],
             "SNPs": int(len(merged)),
-            "GEMMA_gk_Time_s": round(gk_time, 3),
-            "GEMMA_lmm_Time_s": round(lmm_time, 3),
-            "GEMMA_Total_Time_s": round(gk_time + lmm_time, 3),
-            "GEMMA_Peak_RSS_MB": round(max(gk_mem, lmm_mem), 2),
-            "CustomGWAS_LMM_Time_s": round(c_time, 3),
-            "CustomGWAS_LMM_RSS_MB": round(c_mem, 2),
+            "GEMMA_gk_Time_s": round(gk_m["wall_s"], 3),
+            "GEMMA_lmm_Time_s": round(lmm_m["wall_s"], 3),
+            "GEMMA_Total_Time_s": round(gk_m["wall_s"] + lmm_m["wall_s"], 3),
+            "GEMMA_CPU_s": round(gk_m["cpu_s"] + lmm_m["cpu_s"], 2),
+            "GEMMA_Peak_RSS_MB": round(max(gk_m["rss_mb"], lmm_m["rss_mb"]), 2),
+            "CustomGWAS_LMM_Time_s": round(c_m["wall_s"], 3),
+            "CustomGWAS_LMM_CPU_s": round(c_m["cpu_s"], 2),
+            "CustomGWAS_LMM_RSS_MB": round(c_m["rss_mb"], 2),
             "R2_neglog10P": float(stats.pearsonr(gm_log, cu_log)[0] ** 2),
             "Spearman_rho": float(stats.spearmanr(gm_log, cu_log)[0]),
             "Median_abs_delta_neglog10P": float(np.median(diff)),

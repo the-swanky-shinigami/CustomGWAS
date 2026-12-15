@@ -171,7 +171,7 @@ def main() -> None:
         ("Kinship & Single-δ REML", f"VanRaden GRM (n=194); LMM δ = {ft_raw['model_diagnostics']['lmm']['deltas']['all']['delta']:.4f}", f"LMM δ = {ft_box['model_diagnostics']['lmm']['deltas']['all']['delta']:.4f}", f"VanRaden GRM (n=247); LMM δ = {baap_cfg['model_diagnostics']['lmm']['deltas']['all']['delta']:.4f}", f"VanRaden GRM (n=1,466); LMM δ = {kr3_cfg['model_diagnostics']['lmm']['deltas']['all']['delta']:.4f}", "Fast3VmrMLM internal kinship compression"),
         ("Models Executed & Stage-1 Prior", "Naive GLM, PCA-GLM, P3D LMM, LOCO-LMM", "Naive GLM, PCA-GLM, P3D LMM, LOCO-LMM", "Naive GLM, PCA-GLM, P3D LMM, LOCO-LMM, BLINK (seqQTN=NULL), FarmCPUpp (seqQTN=NULL), mrMLM, Fast3VmrMLM (svpal=0.05)", "Naive GLM, PCA-GLM, P3D LMM, LOCO-LMM, mrMLM, Fast3VmrMLM (svpal=0.01)", "Fast3VmrMLM v3.0 (svpal=1e-5 explicit, 16 threads)"),
         ("Genomic Inflation (λ_GC)", f"Naive={ft_raw_lam['Naive GLM']:.3f}; PCA={ft_raw_lam['PCA-GLM']:.3f}; LMM={ft_raw_lam['LMM']:.3f}; LOCO={ft_raw_lam['LOCO-LMM']:.3f}", f"Naive={ft_box_lam['Naive GLM']:.3f}; PCA={ft_box_lam['PCA-GLM']:.3f}; LMM={ft_box_lam['LMM']:.3f}; LOCO={ft_box_lam['LOCO-LMM']:.3f}", f"Naive={baap_lam['Naive GLM']:.3f}; PCA={baap_lam['PCA-GLM']:.3f}; LMM={baap_lam['LMM']:.3f}; LOCO={baap_lam['LOCO-LMM']:.3f}; BLINK(base)={baap_lam['BLINK']:.3f}; FarmCPU(≡PCA)={baap_lam['FARMCPU']:.3f}", f"Naive={kr3_lam['Naive GLM']:.3f}; PCA={kr3_lam['PCA-GLM']:.3f}; LMM={kr3_lam['LMM']:.3f}; LOCO={kr3_lam['LOCO-LMM']:.3f}", "QTN-level detection (λ_GC excluded)"),
-        ("Key Loci / Joint QTNs (GFF3 Dist)", "1 suggestive LOCO clump (q=0.206): Chr4_486261 (P=1.01e-6, AT4G01130 0 bp; ~25.0 kb CPL3, ~214.8 kb FRI); Chr2_9494980 (P=7.59e-5, ~84.7 kb SVP)", "2 suggestive LOCO clumps (q=0.705): Chr3_6216855 (P=5.69e-6, AT3G03625 621 bp / LST8-1 2,051 bp) & Chr4_486261 (P=6.91e-6)", f"LMM lead 8:11078180 (P=1.20e-6) / LOCO 8:11078164 (P=1.63e-6, Os08g0282200 0 bp); BLINK/FarmCPU seqQTN=NULL (base PCA scan); mrMLM 21 QTNs (10:10324902 LOD=9.04); Fast3 30 QTNs (EP3 4,067 bp joint LOD=122.22, P={baap_f3_min_p:.2e}; HAK1 0 bp LOD=5.37)", f"3 top clumped LMM loci (2 Bonf.: Os01g0899425 P=3.45e-8 975 bp, OsBT P_LMM=6.75e-8 / P_LOCO=4.11e-8 0 bp; plus suggestive 37876212 P=4.08e-6 5,887 bp); mrMLM 38 vs Fast3 56 QTNs (min P={kr3_f3_min_p:.2e}, 4 exact 0-bp, 20 pairs <=1 Mb)", f"{sim_sum['planted_qtns_exact_recovered']}/5 planted QTNs exact recovery (snp100000..snp900000, joint LOD 614.96–665.89, P<1e-300 [float64 underflow], PVE 2.80–3.05% each)"),
+        ("Key Loci / Joint QTNs (GFF3 Dist)", "No Bonferroni hit (q=0.206 lead): Chr4_486261 (P=1.01e-6, AT4G01130 0 bp; ~25.0 kb CPL3, ~214.8 kb FRI); Chr2_9494980 ~84.7 kb from SVP (P=7.59e-5)", "2 suggestive LOCO clumps (q=0.705): Chr3_6216855 (P=5.69e-6, AT3G03625 621 bp / LST8-1 2,051 bp) & Chr4_486261 (P=6.91e-6)", f"LMM lead 8:11078180 (P=1.20e-6) / LOCO 8:11078164 (P=1.63e-6, Os08g0282200 0 bp); BLINK/FarmCPU seqQTN=NULL (base PCA scan); mrMLM 21 QTNs (10:10324902 LOD=9.04); Fast3 30 QTNs (EP3 4,067 bp MAF=0.0668 stage-1 P=1.89e-8 -> joint LOD=122.22, P={baap_f3_min_p:.2e}; HAK1 0 bp LOD=5.37)", f"3 top clumped LMM loci (2 Bonf.: Os01g0899425 P=3.45e-8 975 bp, OsBT P_LMM=6.75e-8 / P_LOCO=4.11e-8 0 bp; plus suggestive 37876212 P=4.08e-6 5,887 bp); mrMLM 38 vs Fast3 56 QTNs (min P={kr3_f3_min_p:.2e}, 4 exact 0-bp, 20 pairs <=1 Mb)", f"{sim_sum['planted_qtns_exact_recovered']}/5 planted QTNs exact recovery (snp100000..snp900000, joint LOD 614.96–665.89, P<1e-300 [float64 underflow], PVE 2.80–3.05% each)"),
         ("Wall Time & Peak RSS", f"{ft_raw['elapsed_seconds']:.1f} s (7.1 min) | {ft_raw['peak_rss_bytes']/1024**3:.2f} GB", f"{ft_box['elapsed_seconds']:.1f} s (7.1 min) | {ft_box['peak_rss_bytes']/1024**3:.2f} GB", f"{baap_cfg['elapsed_seconds']:.1f} s (105.5 min) | {baap_cfg['peak_rss_bytes']/1024**3:.2f} GB", f"{kr3_cfg['elapsed_seconds']:.1f} s (30.7 min) | {kr3_cfg['peak_rss_bytes']/1024**3:.2f} GB", f"Fast3VmrMLM: {sim_sum['fast3_wall_seconds']:.2f} s (15.73 min) | {sim_sum['fast3_peak_rss_gb']:.3f} GB (/usr/bin/time -v)"),
     ]
     for row in s2_rows:
@@ -189,9 +189,9 @@ def main() -> None:
     )
 
     r = 3
-    style_title_banner(ws3, r, max_c3, "S3A. Standalone Phase 1 (GLM vs. PLINK v1.9.3-dev --threads 1) and Phase 2 (P3D LMM vs. GEMMA 0.98.5 -gk 1 + -lmm 1, 0 PCs) Benchmarks on Pre-QC BAAP_clean Subsets (n = 247)", "E2E8F0")
+    style_title_banner(ws3, r, max_c3, "S3A. Standalone Phase 1 (GLM vs. PLINK 1.9 --threads 1 & PLINK 2.00a6 --glm 24T) and Phase 2 (P3D LMM vs. GEMMA 0.98.5 -gk 1 + -lmm 1, 0 PCs) Benchmarks on Pre-QC BAAP_clean Subsets (n = 247)", "E2E8F0")
     r += 1
-    h3a = ["Phase", "Dataset (Pre-QC)", "SNPs", "Native Tool & Time (s)", "Native Max RSS (MB)", "CustomGWAS Time (s)", "CustomGWAS Max RSS (MB)", "R² (-log10 P) / Spearman ρ", "Speed Ratio / Max |Δ(-log10 P)|"]
+    h3a = ["Phase", "Dataset (Pre-QC)", "SNPs", "Native Wall (s) & CPU-s", "Native Max RSS (MB)", "CustomGWAS Wall (s) & CPU-s", "CustomGWAS Max RSS (MB)", "R² (-log10 P) / Spearman ρ", "Speed Ratio / Max |Δ(-log10 P)|"]
     for ci, val in enumerate(h3a, 1):
         ws3.cell(r, ci, val)
     style_header_row(ws3, r, max_c3)
@@ -200,11 +200,23 @@ def main() -> None:
     for _, row in glm_df.iterrows():
         ratio = row["CustomGWAS_Time_s"] / row["PLINK_Time_s"]
         vals = [
-            "Phase 1: Naive GLM", row["Dataset"], int(row["SNPs"]),
-            f"PLINK 1.9 (1T): {row['PLINK_Time_s']:.3f} s", f"{row['PLINK_RSS_MB']:.2f}",
-            f"{row['CustomGWAS_Time_s']:.3f} (24-vCPU BLAS)", f"{row['CustomGWAS_RSS_MB']:.2f}",
+            "Phase 1: Naive GLM (vs PLINK 1.9)", row["Dataset"], int(row["SNPs"]),
+            f"PLINK 1.9 (1T): {row['PLINK_Time_s']:.3f} s ({row['PLINK_CPU_s']:.2f} CPU-s)", f"{row['PLINK_RSS_MB']:.2f}",
+            f"{row['CustomGWAS_Time_s']:.3f} s ({row['CustomGWAS_CPU_s']:.2f} CPU-s)", f"{row['CustomGWAS_RSS_MB']:.2f}",
             f"R²={row['R2_neglog10P']:.10f} | ρ={row['Spearman_rho']:.9f}",
-            f"{ratio:.2f}× time | max |Δ|={row['Max_abs_delta_neglog10P']:.2e}",
+            f"{ratio:.2f}× wall | max |Δ|={row['Max_abs_delta_neglog10P']:.2e}",
+        ]
+        for ci, v in enumerate(vals, 1):
+            ws3.cell(r, ci, v)
+        r += 1
+    for _, row in glm_df.iterrows():
+        ratio2 = row["CustomGWAS_Time_s"] / row["PLINK2_Time_s"]
+        vals = [
+            "Phase 1: Naive GLM (vs PLINK 2.00a6)", row["Dataset"], int(row["SNPs"]),
+            f"PLINK 2 (24T --glm): {row['PLINK2_Time_s']:.3f} s ({row['PLINK2_CPU_s']:.2f} CPU-s)", f"{row['PLINK2_RSS_MB']:.2f}",
+            f"{row['CustomGWAS_Time_s']:.3f} s ({row['CustomGWAS_CPU_s']:.2f} CPU-s)", f"{row['CustomGWAS_RSS_MB']:.2f}",
+            f"R²={row['PLINK2_R2_neglog10P']:.13f}",
+            f"{ratio2:.1f}× slower than PLINK2 | max |Δ|={row['PLINK2_Max_abs_delta_neglog10P']:.2e}",
         ]
         for ci, v in enumerate(vals, 1):
             ws3.cell(r, ci, v)
@@ -214,11 +226,11 @@ def main() -> None:
         ratio = row["CustomGWAS_LMM_Time_s"] / row["GEMMA_Total_Time_s"]
         vals = [
             "Phase 2: LMM (0 PCs)", row["Dataset"], int(row["SNPs"]),
-            f"GEMMA (-gk 1 + -lmm 1): {row['GEMMA_Total_Time_s']:.3f} s ({row['GEMMA_gk_Time_s']:.3f}+{row['GEMMA_lmm_Time_s']:.3f})",
+            f"GEMMA (-gk 1 + -lmm 1): {row['GEMMA_Total_Time_s']:.3f} s ({row['GEMMA_CPU_s']:.2f} CPU-s)",
             f"{row['GEMMA_Peak_RSS_MB']:.2f}",
-            f"{row['CustomGWAS_LMM_Time_s']:.3f}", f"{row['CustomGWAS_LMM_RSS_MB']:.2f}",
+            f"{row['CustomGWAS_LMM_Time_s']:.3f} s ({row['CustomGWAS_LMM_CPU_s']:.2f} CPU-s)", f"{row['CustomGWAS_LMM_RSS_MB']:.2f}",
             f"R²={row['R2_neglog10P']:.4f} | ρ={row['Spearman_rho']:.4f}",
-            f"{ratio:.2f}× ({speedup:.2f}× faster @ {row['Dataset']}) | max |Δ|={row['Max_abs_delta_neglog10P']:.3f}",
+            f"{ratio:.2f}× wall ({speedup:.2f}× faster @ {row['Dataset']}) | max |Δ|={row['Max_abs_delta_neglog10P']:.3f}",
         ]
         for ci, v in enumerate(vals, 1):
             ws3.cell(r, ci, v)

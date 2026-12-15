@@ -119,10 +119,15 @@ def main() -> None:
         assert bad_num not in xl_blob, f"Stale figure {bad_num} in Excel workbook"
         assert bad_num not in cover_blob, f"Stale figure {bad_num} in Cover_Letter.md"
         assert bad_num not in bench_doc, f"Stale figure {bad_num} in benchmarking_details.md"
-    for bad_ms in ["8.41", "31.63", "74.89", "166.07", "9,829", "9829", "2,514", "2514"]:
-        # 8.41 is only quoted in Section 2.6 explaining host->container re-timing shift
-        if bad_ms != "8.41":
-            assert bad_ms not in clean_blob, f"Stale figure {bad_ms} in manuscript"
+    for bad_ms in ["9,829", "9829", "2,514", "2514"]:
+        assert bad_ms not in clean_blob, f"Stale figure {bad_ms} in manuscript"
+    # Legacy v1.0 timings may appear at most once in clean_blob inside the Section 2.6 v1.0->v1.1 disclosure paragraph
+    for v10_tok in ["8.41", "31.63", "74.89", "166.07"]:
+        pat = re.compile(rf"(?<!\d){re.escape(v10_tok)}(?!\d)")
+        hits = [ln for ln in clean_blob.splitlines() if pat.search(ln)]
+        assert len(hits) <= 1 and all("v1.0.0 submission reported" in ln for ln in hits), (
+            f"Legacy v1.0 value {v10_tok} appeared outside Section 2.6 disclosure: {hits}"
+        )
 
     # Recompute raw Fast3VmrMLM min P-values directly from evidence CSVs (N1 gate)
     baap_f3 = pd.read_csv(
@@ -177,15 +182,42 @@ def main() -> None:
         assert ft_n_str in blob, f"FT10 GLS n_tested {ft_n_str} missing from {target_blob_name}"
         assert baap_n_str in blob, f"BAAP GLS n_tested {baap_n_str} missing from {target_blob_name}"
 
-    for stale_n234 in ["2.94e-14", "9.41e-14", "3.23e-9", "3.23×10⁻⁹", "1.07e-9", "1,120", "1120", "1.51e-10", "8.94e-11", "e1635d7"]:
-        assert stale_n234 not in clean_blob, f"Stale N2/N3 value {stale_n234} in manuscript"
-        assert stale_n234 not in xl_blob, f"Stale N2/N3 value {stale_n234} in workbook"
-        assert stale_n234 not in cover_blob, f"Stale N2/N3 value {stale_n234} in Cover_Letter.md"
-        assert stale_n234 not in resp_blob, f"Stale N2/N3 value {stale_n234} in Point_by_Point_Response.md"
-        assert stale_n234 not in cmap_blob, f"Stale N2/N3 value {stale_n234} in Comment_to_Change_Map.md"
-        assert stale_n234 not in bench_doc, f"Stale N2/N3 value {stale_n234} in benchmarking_details.md"
-        assert stale_n234 not in checklist_blob, f"Stale N2/N3 value {stale_n234} in MGG_Revision_Checklist.md"
+    for stale_n234 in [
+        "2.94e-14", "9.41e-14", "3.23e-9", "3.23×10⁻⁹", "1.07e-9", "1,120", "1120", "1.51e-10", "8.94e-11", "e1635d7",
+        "11.146", "15.800", "20.121", "73.284", "13.48 GB", "Biological Validation: Arabidopsis FT10",
+    ]:
+        assert stale_n234 not in clean_blob, f"Stale value {stale_n234} in manuscript"
+        assert stale_n234 not in xl_blob, f"Stale value {stale_n234} in workbook"
+        assert stale_n234 not in cover_blob, f"Stale value {stale_n234} in Cover_Letter.md"
+        assert stale_n234 not in resp_blob, f"Stale value {stale_n234} in Point_by_Point_Response.md"
+        assert stale_n234 not in cmap_blob, f"Stale value {stale_n234} in Comment_to_Change_Map.md"
+        assert stale_n234 not in bench_doc, f"Stale value {stale_n234} in benchmarking_details.md"
+        assert stale_n234 not in checklist_blob, f"Stale value {stale_n234} in MGG_Revision_Checklist.md"
     assert "Enclosed for editorial evaluation" not in cover_blob, "Cover_Letter N4 phrasing not updated"
+
+    # Recompute Table 3 / Phase 1 & 2 benchmark values directly from CSVs
+    glm_df = pd.read_csv(EVIDENCE / "benchmarks" / "glm_benchmark_summary.csv")
+    lmm_df = pd.read_csv(EVIDENCE / "benchmarks" / "lmm_benchmark_summary.csv")
+    g2m = glm_df.loc[glm_df["Dataset"] == "BAAP 2M"].iloc[0]
+    l500k = lmm_df.loc[lmm_df["Dataset"] == "BAAP 500k"].iloc[0]
+    for tok in [
+        f"{g2m['PLINK_Time_s']:.3f}", f"{g2m['PLINK2_Time_s']:.3f}", f"{g2m['CustomGWAS_Time_s']:.3f}",
+        f"{g2m['CustomGWAS_CPU_s']:.2f}", f"{l500k['GEMMA_Total_Time_s']:.3f}", f"{l500k['CustomGWAS_LMM_Time_s']:.3f}",
+        f"{l500k['CustomGWAS_LMM_CPU_s']:.2f}",
+    ]:
+        assert tok in clean_blob, f"Benchmark value {tok} missing from manuscript"
+        assert tok in xl_blob, f"Benchmark value {tok} missing from workbook"
+    for req_phrase in [
+        "Statistical Calibration and Candidate-Proximity Audit: Arabidopsis FT10",
+        "does not reproduce",
+        "statsmodels.OLS loops",
+        "PLINK v2.00a6",
+        "MAF = 0.0668",
+        "1.89e-8",
+        "n × p × 8 bytes",
+        "sha256:189b4a692738",
+    ]:
+        assert req_phrase in clean_blob, f"Required disclosure '{req_phrase}' missing from manuscript"
 
     for bad_phrase in [
         "PLINK clumping",
