@@ -185,6 +185,7 @@ def main() -> None:
     for stale_n234 in [
         "2.94e-14", "9.41e-14", "3.23e-9", "3.23×10⁻⁹", "1.07e-9", "1,120", "1120", "1.51e-10", "8.94e-11", "e1635d7",
         "11.146", "15.800", "20.121", "73.284", "13.48 GB", "Biological Validation: Arabidopsis FT10",
+        "R² >= 0.999999999", "alt-homozygous", "independent of host changes",
     ]:
         assert stale_n234 not in clean_blob, f"Stale value {stale_n234} in manuscript"
         assert stale_n234 not in xl_blob, f"Stale value {stale_n234} in workbook"
@@ -214,10 +215,17 @@ def main() -> None:
         "PLINK v2.00a6",
         "MAF = 0.0668",
         "1.89e-8",
+        "homozygotes for the major allele",
+        "faster than PLINK 1.9",
+        "slower than PLINK 2",
+        "faster than GEMMA",
         "n × p × 8 bytes",
         "sha256:189b4a692738",
+        "Alexandrov et al., 2015",
+        "Mansueto et al., 2017",
     ]:
         assert req_phrase in clean_blob, f"Required disclosure '{req_phrase}' missing from manuscript"
+    assert "alt-homozygous" not in resp_blob and not re.search(r"0\.999999999(?!\d)", cover_blob) and "R² >= 0.999999992" in clean_blob
 
     for bad_phrase in [
         "PLINK clumping",

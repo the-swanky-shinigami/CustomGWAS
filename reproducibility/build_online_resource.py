@@ -160,8 +160,8 @@ def main() -> None:
     kr3_lam = kr3_cfg["lambda_values"]
 
     s2_rows = [
-        ("Source & Species", "AtPolyDB (call method 75; Atwell et al., 2010); A. thaliana", "Same AtPolyDB cohort; A. thaliana", "Bengal & Assam Aus Panel (BAAP_clean; Norton et al., 2018); O. sativa", "3,000 Rice Genomes Project (Wang et al., 2018); O. sativa", "PLINK 1.9 (--dummy 10000 1000000 0.01); polygenic additive simulation"),
-        ("Trait & Normality Diagnostic", "FT10 (days to flowering at 10 °C); Shapiro–Wilk P < 1e-4 (skewed)", "Box–Cox FT10 sensitivity; post-transform Shapiro–Wilk P = 1e-4 (remained skewed)", "Mn1_AWD_Grain (grain Mn mass, Mymensingh AWD); Shapiro–Wilk P = 0.6525 (normal)", "CULT_REPRO (reproductive-stage trait); Shapiro–Wilk P < 1e-4 (skewed)", "Simulated continuous trait (y ~ N(0,1) + 5 planted QTNs @ 0.6 SD each)"),
+        ("Source & Species", "AtPolyDB (call method 75; Atwell et al., 2010); A. thaliana", "Same AtPolyDB cohort; A. thaliana", "Bengal & Assam Aus Panel (BAAP_clean; Norton et al., 2018); O. sativa", "Rice SNP-Seek 404k core (base_filtered_v0.7_0.8_10kb_1_0.8_50_1; Alexandrov et al., 2015; Mansueto et al., 2017; Wang et al., 2018); O. sativa", "PLINK 1.9 (--dummy 10000 1000000 0.01); polygenic additive simulation"),
+        ("Trait & Normality Diagnostic", "FT10 (days to flowering at 10 °C); Shapiro–Wilk P < 1e-4 (skewed)", "Box–Cox FT10 sensitivity; post-transform Shapiro–Wilk P = 1e-4 (remained skewed)", "Mn1_AWD_Grain (grain Mn mass, Mymensingh AWD); Shapiro–Wilk P = 0.6525 (normal)", "CULT_REPRO continuous compilation (n=1,507 IRIS_313 accessions, 137 integers 27–202, mean 110.36, median 112; Shapiro–Wilk P < 1e-4; exact unit pending source confirmation)", "Simulated continuous trait (y ~ N(0,1) + 5 planted QTNs @ 0.6 SD each)"),
         ("Input Genotype Matrix", "1,307 samples × 214,051 SNPs (PLINK)", "1,307 samples × 214,051 SNPs (PLINK)", "260 samples × 2,000,735 SNPs (BAAP_clean PLINK)", "3,024 samples × 404,388 SNPs (PLINK)", "10,000 samples × 1,000,000 SNPs (1% missing calls)"),
         ("Sample QC Order & Drops", "Intersect pheno (n=194); CR >= 0.95 (0 dropped); Het filter off", "Identical to Raw FT10", "Intersect pheno (n=247); CR >= 0.90 (0 dropped); Het filter off", "CR >= 0.90 (83 of 3,024 dropped pre-align); 1,466 aligned", "Pre-filtered synthetic matrix (0 dropped)"),
         ("SNP QC Order & Drops", "CR >= 0.95 (0) -> HWE off -> MAF >= 0.05 (10,238 dropped)", "Identical to Raw FT10", "CR >= 0.90 (0) -> HWE off -> MAF >= 0.05 (16,825 dropped)", "CR >= 0.90 (69,776) -> HWE off -> MAF >= 0.05 (170,980 dropped)", "1,000,000 simulated SNPs (0 dropped)"),
@@ -198,39 +198,39 @@ def main() -> None:
     r += 1
     s3a_start = r
     for _, row in glm_df.iterrows():
-        ratio = row["CustomGWAS_Time_s"] / row["PLINK_Time_s"]
+        c_t, p1_t = float(row["CustomGWAS_Time_s"]), float(row["PLINK_Time_s"])
+        cw_vs_p1 = f"{c_t/p1_t:.2f}× slower than PLINK 1.9" if c_t >= p1_t else f"{p1_t/c_t:.2f}× faster than PLINK 1.9"
         vals = [
             "Phase 1: Naive GLM (vs PLINK 1.9)", row["Dataset"], int(row["SNPs"]),
-            f"PLINK 1.9 (1T): {row['PLINK_Time_s']:.3f} s ({row['PLINK_CPU_s']:.2f} CPU-s)", f"{row['PLINK_RSS_MB']:.2f}",
-            f"{row['CustomGWAS_Time_s']:.3f} s ({row['CustomGWAS_CPU_s']:.2f} CPU-s)", f"{row['CustomGWAS_RSS_MB']:.2f}",
+            f"PLINK 1.9 (1T): {p1_t:.3f} s ({row['PLINK_CPU_s']:.2f} CPU-s)", f"{row['PLINK_RSS_MB']:.2f}",
+            f"{c_t:.3f} s ({row['CustomGWAS_CPU_s']:.2f} CPU-s)", f"{row['CustomGWAS_RSS_MB']:.2f}",
             f"R²={row['R2_neglog10P']:.10f} | ρ={row['Spearman_rho']:.9f}",
-            f"{ratio:.2f}× wall | max |Δ|={row['Max_abs_delta_neglog10P']:.2e}",
+            f"{cw_vs_p1} | max |Δ|={row['Max_abs_delta_neglog10P']:.2e}",
         ]
         for ci, v in enumerate(vals, 1):
             ws3.cell(r, ci, v)
         r += 1
     for _, row in glm_df.iterrows():
-        ratio2 = row["CustomGWAS_Time_s"] / row["PLINK2_Time_s"]
+        c_t, p1_t, p2_t = float(row["CustomGWAS_Time_s"]), float(row["PLINK_Time_s"]), float(row["PLINK2_Time_s"])
         vals = [
             "Phase 1: Naive GLM (vs PLINK 2.00a6)", row["Dataset"], int(row["SNPs"]),
-            f"PLINK 2 (24T --glm): {row['PLINK2_Time_s']:.3f} s ({row['PLINK2_CPU_s']:.2f} CPU-s)", f"{row['PLINK2_RSS_MB']:.2f}",
-            f"{row['CustomGWAS_Time_s']:.3f} s ({row['CustomGWAS_CPU_s']:.2f} CPU-s)", f"{row['CustomGWAS_RSS_MB']:.2f}",
-            f"R²={row['PLINK2_R2_neglog10P']:.13f}",
-            f"{ratio2:.1f}× slower than PLINK2 | max |Δ|={row['PLINK2_Max_abs_delta_neglog10P']:.2e}",
+            f"PLINK 2 (24T --glm): {p2_t:.3f} s ({row['PLINK2_CPU_s']:.2f} CPU-s)", f"{row['PLINK2_RSS_MB']:.2f}",
+            f"{c_t:.3f} s ({row['CustomGWAS_CPU_s']:.2f} CPU-s)", f"{row['CustomGWAS_RSS_MB']:.2f}",
+            f"R²={row['PLINK2_R2_neglog10P']:.14f}",
+            f"PLINK 2 {p1_t/p2_t:.1f}× faster than PLINK 1.9; CustomGWAS {c_t/p2_t:.1f}× slower than PLINK 2 | max |Δ|={row['PLINK2_Max_abs_delta_neglog10P']:.2e}",
         ]
         for ci, v in enumerate(vals, 1):
             ws3.cell(r, ci, v)
         r += 1
     for _, row in lmm_df.iterrows():
-        speedup = row["GEMMA_Total_Time_s"] / row["CustomGWAS_LMM_Time_s"]
-        ratio = row["CustomGWAS_LMM_Time_s"] / row["GEMMA_Total_Time_s"]
+        speedup = float(row["GEMMA_Total_Time_s"]) / float(row["CustomGWAS_LMM_Time_s"])
         vals = [
             "Phase 2: LMM (0 PCs)", row["Dataset"], int(row["SNPs"]),
             f"GEMMA (-gk 1 + -lmm 1): {row['GEMMA_Total_Time_s']:.3f} s ({row['GEMMA_CPU_s']:.2f} CPU-s)",
             f"{row['GEMMA_Peak_RSS_MB']:.2f}",
             f"{row['CustomGWAS_LMM_Time_s']:.3f} s ({row['CustomGWAS_LMM_CPU_s']:.2f} CPU-s)", f"{row['CustomGWAS_LMM_RSS_MB']:.2f}",
             f"R²={row['R2_neglog10P']:.4f} | ρ={row['Spearman_rho']:.4f}",
-            f"{ratio:.2f}× wall ({speedup:.2f}× faster @ {row['Dataset']}) | max |Δ|={row['Max_abs_delta_neglog10P']:.3f}",
+            f"{speedup:.2f}× faster than GEMMA ({row['Dataset']}) | max |Δ|={row['Max_abs_delta_neglog10P']:.3f}",
         ]
         for ci, v in enumerate(vals, 1):
             ws3.cell(r, ci, v)
