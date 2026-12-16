@@ -18,6 +18,8 @@ output
 archive
 benchmarks
 reproducibility
+revision_configs
+docs
 BACKUP
 BAAP_GWAS_Run_OLD
 
