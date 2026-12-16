@@ -3,7 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: customgwas:full
+    image: customgwas:latest
     container_name: customgwas
     ports:
       - "8888:8888"
@@ -13,6 +13,7 @@ services:
     environment:
       - JUPYTER_TOKEN=${JUPYTER_TOKEN:-customgwas}
       - R_EXECUTABLE=/usr/bin/Rscript
+      - FAST3_RSCRIPT=/opt/fast3-env/bin/Rscript
       - TZ=${TZ:-Asia/Kolkata}
-    shm_size: "2gb"
+    shm_size: "32gb"
     restart: "no"

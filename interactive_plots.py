@@ -20,6 +20,8 @@ def create_interactive_manhattan(df, p_col, chrom_col='chrom', pos_col='pos', sn
     Creates an interactive Manhattan plot using Plotly.
     """
     df_plot = df.dropna(subset=[p_col, chrom_col, pos_col]).copy()
+    if df_plot.empty:
+        return None
     df_plot['-log10p'] = -np.log10(df_plot[p_col].astype(float) + 1e-300)
     
     # Ensure chromosome is string and sorted

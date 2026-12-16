@@ -12,8 +12,10 @@ __pycache__
 *.swo
 .DS_Store
 
+data
 runs
 output
+archive
 BACKUP
 BAAP_GWAS_Run_OLD
 
@@ -22,6 +24,11 @@ BAAP_GWAS_Run_OLD
 *.fam
 *.raw
 *.vcf
+*.vcf.gz
+*.gff3
+*.gff3.gz
+*.gtf
+*.gtf.gz
 *.nosex
 *.assoc.linear
 

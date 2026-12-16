@@ -1,0 +1,47 @@
+# Environments & caches
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ipynb_checkpoints/
+.DS_Store
+
+# Run outputs & temporary execution artifacts
+runs/
+output/
+archive/
+BACKUP/
+BAAP_GWAS_Run_OLD/
+*_executed.ipynb
+_plink_raw_cache_*
+*.tmp
+*.swp
+*.swo
+*.log
+temp_*.dat
+benchmarks/results/
+
+# Large genomic datasets, binary genotype files & annotations
+data/
+*.bed
+*.bim
+*.fam
+*.raw
+*.vcf
+*.vcf.gz
+*.gff3
+*.gff3.gz
+*.gtf
+*.gtf.gz
+*.nosex
+*.assoc.linear
+*.assoc.txt
+*.log.txt
+*.cXX.txt
+*.sXX.txt
+
+# Keep small sample files & Beagle JAR tracked in repo
+!Sample_Genotype_Data.csv
+!Sample_Phenotype_Data.csv
+!beagle.27Feb25.75f.jar
